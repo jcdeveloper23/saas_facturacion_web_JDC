@@ -1566,5 +1566,45 @@ const num = v => ({ doubleValue: v });
     await expectStatus('el vendedor edita una persona empleada sin sueldo (E1 no rompe la ficha)',
       await patch('companies/c1/personas/empN', seller, { name: str('EMPLEADO DOS') }), S.OK);
   }
+
+  // ── eliminar compras canceladas que no movieron nada (2026-11-26) ────────────
+  {
+    const cancelada = (extra = {}) => ({ status: str('cancelled'), isVoid: bool(true), stockProcessed: bool(false),
+      isPaid: bool(false), total: num(10), ...extra });
+    await seed('companies/c1/settings', 'permissions', {});
+    await seed('companies/c1/purchases', 'delA', cancelada());
+    await seed('companies/c1/purchases', 'delB', cancelada());
+    await seed('companies/c1/purchases', 'delC', cancelada());
+    await seed('companies/c1/purchases', 'delAnulada', cancelada({ accountingEntryId: str('je1'),
+      reversalEntryId: str('je2'), voidReason: str('duplicada') }));
+    await seed('companies/c1/purchases', 'delMotivo', cancelada({ voidReason: str('duplicada') }));
+    await seed('companies/c1/purchases', 'delStock', cancelada({ stockProcessed: bool(true) }));
+    await seed('companies/c1/purchases', 'delRet', cancelada({ retentionId: str('r1') }));
+    await seed('companies/c1/purchases', 'delLiq', cancelada({ issuedByCompany: bool(true) }));
+    await seed('companies/c1/purchases', 'delEnv', { status: str('sent'), total: num(10) });
+
+    await expectStatus('el admin elimina una compra cancelada que no movió nada',
+      await del('companies/c1/purchases/delA', admin), S.OK);
+    await expectStatus('el contador NO elimina sin el permiso de su empresa',
+      await del('companies/c1/purchases/delB', conta), S.DENIED);
+    await expectStatus('el contador NO enciende el permiso de eliminar compras',
+      await patch('companies/c1/settings/permissions', conta, { accountantCanDeletePurchases: bool(true) }), S.DENIED);
+    await expectStatus('el admin enciende el permiso del contador',
+      await patch('companies/c1/settings/permissions', admin, { accountantCanDeletePurchases: bool(true) }), S.OK);
+    await expectStatus('con el permiso, el contador elimina una cancelada que no movió nada',
+      await del('companies/c1/purchases/delB', conta), S.OK);
+    await expectStatus('el permiso es del contador: el vendedor NO elimina',
+      await del('companies/c1/purchases/delC', seller), S.DENIED);
+    await expectStatus('el cajero NO elimina',
+      await del('companies/c1/purchases/delC', cashier), S.DENIED);
+    await expectStatus('el contador NO elimina una compra enviada (se cancela primero)',
+      await del('companies/c1/purchases/delEnv', conta), S.DENIED);
+    for (const [id, que] of [['delAnulada', 'anulada tras recibirla (con asiento y reversa)'],
+      ['delMotivo', 'anulada con motivo'], ['delStock', 'que movió inventario'],
+      ['delRet', 'con retención'], ['delLiq', 'que es una liquidación nuestra']]) {
+      await expectStatus(`el admin NO elimina una cancelada ${que}`,
+        await del(`companies/c1/purchases/${id}`, admin), S.DENIED);
+    }
+  }
   report();
 })();

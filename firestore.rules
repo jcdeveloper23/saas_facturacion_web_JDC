@@ -516,6 +516,37 @@ service cloud.firestore {
           && get(ajustes).data.get('accountantCanVoidInvoices', false) == true;
     }
 
+    // Una compra cancelada que nunca movió nada (2026-11-26): sin stock, sin
+    // asiento ni reversa, sin pago, retención, anticipos ni comprobantes, y no
+    // es una liquidación nuestra. La anulada tras recibirla tiene voidReason y
+    // su asiento: desde el cliente no se borra (sus asientos quedarían sin
+    // documento); la borra deleteCancelledPurchase junto con sus asientos.
+    // Se miran los valores, no las claves: FacturaEc crea con stockProcessed: false.
+    function purchaseCancelledUntouched() {
+      let d = resource.data;
+      return d.get('status', '') == 'cancelled'
+          && d.get('stockProcessed', false) != true
+          && d.get('isPaid', false) != true
+          && d.get('issuedByCompany', false) != true
+          && d.get('accountingEntryId', '') in ['', null]
+          && d.get('reversalEntryId', '') in ['', null]
+          && d.get('paymentEntryId', '') in ['', null]
+          && d.get('retentionId', '') in ['', null]
+          && d.get('voidReason', '') in ['', null]
+          && d.get('advancesApplied', 0) in [0, null]
+          && d.get('cashVouchersApplied', 0) in [0, null];
+    }
+
+    // El contador elimina compras canceladas que no movieron nada si su
+    // empresa lo permite (2026-11-26): settings/permissions.accountantCanDeletePurchases,
+    // apagado por defecto.
+    function accountantMayDeletePurchases(companyId) {
+      let ajustes = /databases/$(database)/documents/companies/$(companyId)/settings/permissions;
+      return isAccountant()
+          && exists(ajustes)
+          && get(ajustes).data.get('accountantCanDeletePurchases', false) == true;
+    }
+
     // El contador emite notas de crédito si su empresa lo permite (2026-11-04,
     // Jessica Zari en Weconnect Corp.): settings/permissions.accountantCanIssueCreditNotes,
     // apagado por defecto, lo escribe el admin. Solo NC (isCreditNote +
@@ -1420,8 +1451,12 @@ service cloud.firestore {
                           || purchaseSettlementFixOk()
                           || purchaseRetentionLinkOk(companyId)
                           || purchaseSustentoFixOk());
-        allow delete: if isAuthenticated() && belongsToCompany(companyId) && isAdmin()
-                      && resource.data.status == 'draft';
+        // Borrador: el admin. Cancelada que no movió nada (2026-11-26): el
+        // admin, o el contador si su empresa lo permite.
+        allow delete: if isAuthenticated() && belongsToCompany(companyId)
+                      && ((isAdmin() && resource.data.status == 'draft')
+                          || (purchaseCancelledUntouched()
+                              && (isAdmin() || accountantMayDeletePurchases(companyId))));
       }
 
       // ─── Team Management ──────────────────────────────────────────────────────

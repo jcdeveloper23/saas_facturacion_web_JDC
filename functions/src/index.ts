@@ -103,6 +103,7 @@ export { generateJournalEntryFromPurchasePayment } from './accounting/generate-j
 export { regenerateJournalEntry }               from './accounting/regenerate-journal-entry';
 export { redoPurchaseEntry }                    from './accounting/redo-purchase-entry';
 export { voidReceivedPurchase }                 from './accounting/void-received-purchase';
+export { deleteCancelledPurchase }              from './accounting/delete-cancelled-purchase';
 export { backfillNotRequiredInvoices }          from './accounting/backfill-not-required-invoices';
 export { closeAccountingPeriod }                from './accounting/close-accounting-period';
 export { generateOpeningEntry }                 from './accounting/generate-opening-entry';
