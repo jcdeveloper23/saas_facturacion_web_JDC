@@ -10,7 +10,8 @@
  *      plantillas como `${customer.email}` que se rellenan con el comprobante;
  *   2. los del propio comprobante (`additionalInfo`), p. ej. la placa del
  *      vehículo en una factura a un conductor (2026-09-30);
- *   3. el correo del comprador, si lo tiene y nadie lo puso ya;
+ *   3. el correo y el teléfono del comprador, si los tiene y nadie los puso ya
+ *      (el XML no tiene otro sitio para el teléfono);
  *   4. el «RUC Proveedor» del sistema de facturación (utils/software-provider.ts),
  *      obligatorio en todo comprobante desde el 2026-09-26. Tiene un cupo
  *      reservado —nunca lo desplaza el tope de 15— y, si alguien lo escribió a
@@ -43,6 +44,7 @@ export function resolveTemplate(template: string, ctx: Ctx): string {
 
 const limpio = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_ADDITIONAL_INFO_LENGTH);
 const esCorreo = (nombre: string) => /mail|correo/i.test(nombre);
+const esTelefono = (nombre: string) => /tel[eé]fono|celular|phone|^tel\b/i.test(nombre);
 
 /** La lista final, lista para el XML y el RIDE. */
 export function buildAdditionalInfo(opts: {
@@ -61,6 +63,7 @@ export function buildAdditionalInfo(opts: {
       taxId: d.customerTaxId ?? '',
       email: d.customerEmail ?? '',
       address: d.customerAddress ?? '',
+      phone: d.customerPhone ?? '',
       reference: d.customerReference ?? '',
     },
     company: { name: opts.company.name ?? '', ruc: opts.company.ruc ?? '' },
@@ -81,6 +84,8 @@ export function buildAdditionalInfo(opts: {
 
   const email = limpio(d.customerEmail);
   if (email.includes('@') && !out.some((f) => esCorreo(f.nombre))) add('Email', email);
+  const phone = limpio(d.customerPhone);
+  if (phone && !out.some((f) => esTelefono(f.nombre))) add('Teléfono', phone);
   if (providerRuc) out.push({ nombre: SOFTWARE_PROVIDER_FIELD_NAME, valor: providerRuc });
   return out;
 }

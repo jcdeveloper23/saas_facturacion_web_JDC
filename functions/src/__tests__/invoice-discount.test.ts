@@ -283,5 +283,27 @@ describe('XSD oficial de la factura (xmllint)', () => {
       expect(tag(xml, 'totalDescuento')).toEqual(['20.00']);
       expect(validate(xml, `factura_V${version}.xsd`)).toBe('');
     });
+    run(`con dirección y teléfono del comprador cumple factura_V${version}.xsd`, () => {
+      const xml = buildInvoiceXml({
+        header: { ...header, version },
+        invoice: { ...storedInvoice(), customerAddress: '  Av. Amazonas N24-03\ny Colón  ' },
+        infoAdicional: [{ nombre: 'Teléfono', valor: '0999999999' }],
+      });
+      expect(tag(xml, 'direccionComprador')).toEqual(['Av. Amazonas N24-03 y Colón']);
+      expect(validate(xml, `factura_V${version}.xsd`)).toBe('');
+    });
   }
+});
+
+describe('dirección del comprador (opcional)', () => {
+  it('sin dirección no escribe direccionComprador', () => {
+    for (const customerAddress of [undefined, null, '', '   ']) {
+      const xml = buildInvoiceXml({ header, invoice: { ...storedInvoice(), customerAddress } });
+      expect(xml).not.toContain('direccionComprador');
+    }
+  });
+  it('va justo después de identificacionComprador y con tope de 300', () => {
+    const xml = buildInvoiceXml({ header, invoice: { ...storedInvoice(), customerAddress: 'x'.repeat(400) } });
+    expect(xml).toMatch(/<\/identificacionComprador>\s*<direccionComprador>x{300}<\/direccionComprador>\s*<totalSinImpuestos>/);
+  });
 });

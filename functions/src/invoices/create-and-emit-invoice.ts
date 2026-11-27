@@ -55,7 +55,10 @@ export interface ExternalCustomer {
   taxIdType: string;
   name: string;
   email?: string;
+  /** Opcional. Va al XML (`direccionComprador`) y al RIDE. */
   address?: string;
+  /** Opcional. Va al RIDE y a la «Información adicional» del XML. */
+  phone?: string;
   /**
    * Id de la ficha en `companies/{cid}/personas`, si el cliente ya existe allí
    * (Conecta la crea antes de emitir con «Guardar en Clientes»). Se guarda en
@@ -265,6 +268,12 @@ export function calculateLineTotals(lines: ExternalInvoiceLine[]) {
  * Valida los campos mínimos requeridos del payload.
  * Lanza HttpsError 'invalid-argument' con detalle del primer error encontrado.
  */
+/** Un dato opcional del comprador: una sola línea, con tope, o null si viene vacío. */
+function optionalText(v: unknown, max: number): string | null {
+  const s = String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  return s || null;
+}
+
 function validatePayload(data: CreateInvoicePayload): void {
   if (!data.customer?.taxId)  throw new HttpsError('invalid-argument', 'customer.taxId es requerido.');
   if (!data.customer?.name)   throw new HttpsError('invalid-argument', 'customer.name es requerido.');
@@ -533,7 +542,8 @@ export const createAndEmitInvoice = onCall(
         customerTaxId:       data.customer.taxId,
         customerTaxIdType:   data.customer.taxIdType,
         customerEmail:       data.customer.email  ?? null,
-        customerAddress:     data.customer.address ?? null,
+        customerAddress:     optionalText(data.customer.address, 300),
+        customerPhone:       optionalText(data.customer.phone, 30),
         ...(costCenter ? { costCenterId: costCenter.id, costCenterName: costCenter.name } : {}),
 
         // ── Líneas ──────────────────────────────────────────────────────────

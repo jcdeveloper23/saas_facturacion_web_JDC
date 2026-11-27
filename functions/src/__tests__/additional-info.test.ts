@@ -26,6 +26,18 @@ describe('buildAdditionalInfo', () => {
     ]);
   });
 
+  it('agrega el teléfono del comprador solo si lo tiene y nadie lo puso ya', () => {
+    expect(buildAdditionalInfo({ doc: { customerPhone: ' 0999999999 ' }, company }))
+      .toEqual([{ nombre: 'Teléfono', valor: '0999999999' }]);
+    expect(buildAdditionalInfo({ doc: { customerPhone: '' }, company })).toEqual([]);
+    expect(buildAdditionalInfo({ doc: {}, company })).toEqual([]);
+    expect(buildAdditionalInfo({
+      companyFields: [{ nombre: 'Celular', valor: '${customer.phone}' }],
+      doc: { customerPhone: '0999999999' },
+      company,
+    })).toEqual([{ nombre: 'Celular', valor: '0999999999' }]);
+  });
+
   it('omite las plantillas que quedan vacías (antes el SRI rechazaba el XML)', () => {
     const r = buildAdditionalInfo({
       companyFields: [{ nombre: 'Referencia', valor: '${invoice.customerReference}' }],
