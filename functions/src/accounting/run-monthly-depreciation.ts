@@ -1,6 +1,9 @@
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import * as admin from 'firebase-admin';
 import { logger } from 'firebase-functions/v2';
+import {
+  buildDepreciationLines, depreciationEntryDate, mapWithConcurrency, previousMonthInEcuador
+} from './utils/depreciation-logic';
 
 // ─── Depreciación Mensual Automática ─────────────────────────────────────────
 //
@@ -11,8 +14,9 @@ import { logger } from 'firebase-functions/v2';
 //   1. Verifica idempotencia (no repetir si ya existe asiento de depreciación del mes)
 //   2. Obtiene activos fijos activos con valor por depreciar
 //   3. Calcula depreciación lineal mensual por activo
-//   4. Consolida líneas por cuenta contable
-//   5. Crea el journal_entry con status 'posted'
+//   4. Consolida líneas por cuenta contable y centro de costo
+//   5. Crea el journal_entry con status 'posted', fechado el último día del mes
+//      a las 12:00 de Ecuador
 //   6. Actualiza cada activo con FieldValue.increment (atómico)
 
 interface FixedAsset {
@@ -139,77 +143,24 @@ export async function processDepreciationForCompany(
     .get();
 
   if (periodsSnap.empty) {
-    logger.warn(`${prefix} No hay período contable abierto para el año`, year, '— omitiendo empresa.');
+    // Se omite la empresa como siempre, pero deja rastro buscable en Cloud Logging
+    // (jsonPayload.event = 'depreciation_skipped_no_open_period').
+    logger.warn(`${prefix} No hay período contable abierto para el año ${year} — omitiendo empresa.`, {
+      event:     'depreciation_skipped_no_open_period',
+      companyId,
+      year,
+      month,
+      monthKey,
+      assetsPending: assetsToDepreciate.length
+    });
     return { assetsProcessed: 0, skipped: true, message: `Sin período contable abierto para ${year}` };
   }
 
   const periodDoc = periodsSnap.docs[0];
 
-  // g) Consolidar líneas agrupando por cuenta
-  const debitMap  = new Map<string, { accountCode: string; accountName: string; costCenterId: string | null; costCenterName: string | null; amount: number }>();
-  const creditMap = new Map<string, { accountCode: string; accountName: string; costCenterId: string | null; costCenterName: string | null; amount: number }>();
-
-  for (const { asset, actualDep } of assetsToDepreciate) {
-    // Débito: gasto de depreciación
-    const debitKey = asset.expenseAccountCode;
-    const existing = debitMap.get(debitKey);
-    if (existing) {
-      existing.amount = round2(existing.amount + actualDep);
-    } else {
-      debitMap.set(debitKey, {
-        accountCode:   asset.expenseAccountCode,
-        accountName:   asset.expenseAccountName,
-        costCenterId:  asset.costCenterId  ?? null,
-        costCenterName:asset.costCenterName ?? null,
-        amount:        actualDep
-      });
-    }
-
-    // Crédito: depreciación acumulada
-    const creditKey = asset.accDepreciationAccountCode;
-    const existingCredit = creditMap.get(creditKey);
-    if (existingCredit) {
-      existingCredit.amount = round2(existingCredit.amount + actualDep);
-    } else {
-      creditMap.set(creditKey, {
-        accountCode:   asset.accDepreciationAccountCode,
-        accountName:   asset.accDepreciationAccountName,
-        costCenterId:  asset.costCenterId  ?? null,
-        costCenterName:asset.costCenterName ?? null,
-        amount:        actualDep
-      });
-    }
-  }
-
+  // g) Consolidar líneas por (cuenta, centro de costo) — ver buildDepreciationLines
   const description = `Depreciación mensual ${monthKey}`;
-
-  const entryLines: JournalEntryLine[] = [];
-
-  for (const entry of debitMap.values()) {
-    entryLines.push({
-      id:            crypto.randomUUID(),
-      accountCode:   entry.accountCode,
-      accountName:   entry.accountName,
-      debit:         entry.amount,
-      credit:        0,
-      costCenterId:  entry.costCenterId,
-      costCenterName:entry.costCenterName,
-      description
-    });
-  }
-
-  for (const entry of creditMap.values()) {
-    entryLines.push({
-      id:            crypto.randomUUID(),
-      accountCode:   entry.accountCode,
-      accountName:   entry.accountName,
-      debit:         0,
-      credit:        entry.amount,
-      costCenterId:  entry.costCenterId,
-      costCenterName:entry.costCenterName,
-      description
-    });
-  }
+  const entryLines: JournalEntryLine[] = buildDepreciationLines(assetsToDepreciate, description);
 
   const totalDebit  = round2(entryLines.reduce((s, l) => s + l.debit,  0));
   const totalCredit = round2(entryLines.reduce((s, l) => s + l.credit, 0));
@@ -232,10 +183,9 @@ export async function processDepreciationForCompany(
   });
 
   // i) Crear el journal_entry
-  const entryDate = new admin.firestore.Timestamp(
-    Math.floor(new Date(year, month - 1, 1).getTime() / 1000),
-    0
-  );
+  // Último día del mes depreciado a las 12:00 de Ecuador (ver depreciationEntryDate):
+  // cae en el mismo mes/año que monthKey y periodYear.
+  const entryDate = admin.firestore.Timestamp.fromDate(depreciationEntryDate(year, month));
 
   const entryRef = db.collection(`companies/${companyId}/journal_entries`).doc();
   await entryRef.set({
@@ -286,15 +236,15 @@ export async function processDepreciationForCompany(
 
 // ─── Cloud Function programada ─────────────────────────────────────────────────
 
+// Empresas en paralelo, como máximo estas a la vez. Cada empresa es independiente
+// (su propio contador, asientos y activos), así que no hay carreras entre ellas.
+const COMPANY_CONCURRENCY = 5;
+
 export const runMonthlyDepreciation = onSchedule(
-  { schedule: '0 6 1 * *', timeZone: 'America/Guayaquil' },
+  { schedule: '0 6 1 * *', timeZone: 'America/Guayaquil', timeoutSeconds: 540 },
   async () => {
-    // Mes a procesar = mes anterior (evitar procesar mes en curso)
-    const now            = new Date();
-    const processingDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const processingYear  = processingDate.getFullYear();
-    const processingMonth = processingDate.getMonth() + 1; // 1-12
-    const monthKey        = processingYear + '-' + String(processingMonth).padStart(2, '0');
+    // Mes a procesar = mes anterior en Ecuador (evitar procesar mes en curso)
+    const { year: processingYear, month: processingMonth, monthKey } = previousMonthInEcuador(new Date());
 
     logger.info('[runMonthlyDepreciation] Iniciando depreciación para mes:', monthKey);
 
@@ -308,8 +258,8 @@ export const runMonthlyDepreciation = onSchedule(
     let companiesSkipped     = 0;
     let companiesErrored     = 0;
 
-    // Procesar en secuencia con for...of para no saturar Firestore
-    for (const companyDoc of companiesSnap.docs) {
+    // Concurrencia acotada (COMPANY_CONCURRENCY) para no saturar Firestore ni pasar el timeout
+    await mapWithConcurrency(companiesSnap.docs, COMPANY_CONCURRENCY, async (companyDoc) => {
       const companyId = companyDoc.id;
 
       try {
@@ -328,7 +278,7 @@ export const runMonthlyDepreciation = onSchedule(
         companiesErrored++;
         logger.error(`[runMonthlyDepreciation][${companyId}] Error al procesar empresa:`, err);
       }
-    }
+    });
 
     logger.info('[runMonthlyDepreciation] Completado.', {
       monthKey,
