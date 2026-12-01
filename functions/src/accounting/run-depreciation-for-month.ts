@@ -1,6 +1,8 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
 import { processDepreciationForCompany } from './run-monthly-depreciation';
+import { depreciationMonthKey } from './utils/depreciation-logic';
+import { requireCompanyRole } from '../utils/callable-auth';
 
 // ─── Depreciación Manual (HTTPS Callable) ─────────────────────────────────────
 //
@@ -35,13 +37,11 @@ export const runDepreciationForMonth = onCall(async (request) => {
     throw new HttpsError('invalid-argument', 'month es requerido y debe ser un entero entre 1 y 12');
   }
 
-  // Verificar que el caller tiene acceso a la empresa
-  const callerCompanyId = request.auth?.token?.companyId as string | undefined;
-  if (!callerCompanyId || callerCompanyId !== companyId) {
-    throw new HttpsError('permission-denied', 'Sin permiso para esta empresa');
-  }
+  // El caller debe ser admin o contador de la empresa (super_admin siempre pasa),
+  // igual que el resto de callables contables (requireCompanyRole).
+  requireCompanyRole(request, companyId, ['admin', 'accountant']);
 
-  const monthKey = year + '-' + String(month).padStart(2, '0');
+  const monthKey = depreciationMonthKey(year, month);
 
   logger.info('[runDepreciationForMonth] Iniciando depreciación manual:', { companyId, year, month, monthKey });
 
