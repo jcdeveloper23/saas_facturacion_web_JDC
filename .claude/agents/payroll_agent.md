@@ -1,67 +1,86 @@
 ---
 name: payroll
-description: Módulo de Nómina y Roles de Pago (Ecuador) — empleados, novedades, cálculo mensual, décimos, préstamos, IESS, rol en PDF y asiento. Del lado de FacturaEc: colecciones, reglas, callables en functions/src/payroll/, PDF, correo y la web en src/app/features/payroll/. Úsalo para cualquier trabajo de nómina en este repo.
+description: Módulo de Nómina y Roles de Pago (Ecuador) — colaboradores, novedades, rol del mes, pago de roles, anticipos, grupos, décimos acumulados, vacaciones, cuentas de nómina, reportes, IESS, rol en PDF y asientos. Del lado de FacturaEc: colecciones, reglas, callables en functions/src/payroll/, PDF, correo y la web en src/app/features/payroll/. Úsalo para cualquier trabajo de nómina en este repo.
 ---
 
 # Payroll Agent (FacturaEc)
 
-Copia corta. **La versión principal y el plan viven en el panel:**
+**Plan y decisiones** en el panel (en esta máquina, `../webadmin/weworkscloud`; si no, `../App_AdminWeb_Conectate/weworkscloud`):
+`git show origin/feat/contabilidad-usuarios:./docs/PLAN_NOMINA.md`. No re-derivar ni reabrir D-N1..D-N12
+(**D-N6 se adelantó** a pedido del usuario: el pago de roles ya existe).
 
-- Agente: `../App_AdminWeb_Conectate/weworkscloud/.claude/agents/payroll_agent.md`
-- Plan: `../App_AdminWeb_Conectate/weworkscloud/docs/PLAN_NOMINA.md`
-- Bitácora: `../App_AdminWeb_Conectate/weworkscloud/docs/BITACORA_INTEGRACION.md`
+**Documentación de este repo (leer la de la pieza que se toque):**
 
-**Leer los dos primeros antes de empezar.** Si no están, hacer `git pull` en el panel (rama
-`feat/contabilidad-usuarios`). No re-derivar ni reabrir las decisiones D-N1..D-N12.
+| Doc | Qué |
+|---|---|
+| `docs/NOMINA_E2.md` | Datos, reglas, cálculo puro, criterios provisionales (§11), despliegue de reglas y Java 21 |
+| `docs/NOMINA_E3.md` | Las 8 callables del ciclo, PDF, correo, script de parámetros, integración con el emulador |
+| `docs/NOMINA_E5.md` | Pantallas web |
+| `docs/NOMINA_PAGOS.md` | Pago de roles, anticipos a empleados, cuentas de nómina (punto 1) |
+| `docs/NOMINA_GRUPOS_PRESTAMOS.md` | Grupos de colaboradores y préstamos (punto 2) |
+| `docs/NOMINA_DECIMOS.md` | Lotes de décimos acumulados y vacaciones (punto 3) |
+| `docs/NOMINA_COLABORADOR.md` | Ficha, aporte IESS asumido, alta por identificación (§5), región por empresa (§6) (punto 4) |
 
-## Estado (2026-11-10)
+## Estado (2026-12-01, rama `feat/nomina_conectate`, todo con push)
 
-- E1 en producción: `personas` ya no guarda sueldo, IESS, fechas ni contrato
-  (`hasNoPayrollData()` en `firestore.rules`, commit `3a02814`).
-- **E2 hecha en código, SIN commit y SIN desplegar** (rama `feat/nomina_conectate`): 8 colecciones
-  con regla (solo lectura de `admin` y `accountant`, sin escritura del cliente) y su regla de
-  Storage; pruebas de reglas; módulo `payroll` y paquete `pkg_hr`; permisos y scripts
-  `seed-payroll-module.ts` y `grant-payroll-permissions.js`; `employees` en `checkPlanLimit`;
-  cálculo puro, asiento, décimos y préstamos en `functions/src/payroll/` con 41 pruebas Jest
-  (en verde en una copia aparte; incluye correcciones de la revisión independiente, `NOMINA_E2.md` §10). **Detalle, orden de despliegue y supuestos a confirmar:
-  `docs/NOMINA_E2.md`.**
-- **Reglas probadas (2026-11-10):** Firestore 740/740 y Storage 24/24. Comando en
-  `docs/NOMINA_E2.md` §4 (con el aviso para quien tenga Java menor que 21).
-- **Pendiente de E2:** correr Jest dentro de `functions/` (`npm install` primero); publicar el documento
-  `payrollParameters` 2026 (sin script todavía, y con IECE, SECAP y divisor pendientes de Jessica Zari);
-  commit por archivo; desplegar solo con orden del usuario (reglas → scripts → functions).
-- **E3 hecha en código, SIN commit y SIN desplegar** (2026-11-10): las 8 callables, el PDF y el correo en
-  `functions/src/payroll/`, exportadas en `index.ts` y con la tanda `14-nomina` en `scripts/deploy-node22.sh`.
-  Jest 57/57 (43 de cálculo + 14 de E3); integración contra el emulador de Firestore 4/4 (`test/payroll/`).
-  **`sendPayslipEmails` NO se probó** (SMTP real y `@google-cloud/secret-manager`); nada probado en pantalla.
-  **Detalle, contrato con Conecta, orden de despliegue y discrepancias: `docs/NOMINA_E3.md`.**
-- **Pendiente de E3:** correr `scripts/seed-payroll-parameters.ts` (hecho y probado en emulador; publicar exige
-  `--with-criteria` hasta que Jessica confirme IECE, SECAP y divisor); sin callables de alta
-  de `payrollGroups` y `payrollLoans` (D-N10, D-N12) ni de `payrollBonusRuns` (D-N11).
-- **E5 (pantallas en la web) hecha en código, sin desplegar** (2026-11-11): `src/app/features/payroll/` (Nóminas,
-  ficha de la nómina, rol, Empleados, Parámetros), ruta `/payroll`, menú con `showInMenu: true` y `payroll` en
-  `PERM_MODULES`. `ng build` en verde; **no probada en pantalla** (la web no usa emulador). Detalle: `docs/NOMINA_E5.md`.
-- **Desplegado en producción (2026-11-11/13):** reglas, `seed-payroll-module`, `grant-payroll-permissions`,
-  `checkPlanLimit`/`setupCompany`, tanda 14-nomina y `payrollParameters/2026_v1` publicado (IECE, SECAP y divisor
-  240 por criterio). Jessica Zari confirmó: 13.º = lo ganado ÷ 12; 14.º = SBU ÷ 12 aunque gane más (ya era así).
-- **Punto 1 de lo que faltaba frente al sistema actual (2026-11-18), SIN desplegar:** pago de roles (D-N6
-  adelantado de E6), anticipos a empleados y cuentas de nómina. Servidor hecho y probado (Jest 89/89, integración 8/8,
-  reglas 808/808); pantallas web y de Conectate en curso. **Contrato y detalle: `docs/NOMINA_PAGOS.md`.** Tanda
-  `15-nomina-pagos`. Siguen: grupos y préstamos (punto 2), pago de décimos y vacaciones (3), campos de Colaborador
-  (4), reportes y E6 (5).
-- **Siguiente:** desplegar cuando lo ordene el usuario (reglas → scripts → tanda 14-nomina; encender `pkg_hr` en
-  LEANDRO LEÓN y subir `employeesTotal`) y probar en pantalla con Conecta; o completar préstamos, grupos y décimos.
+**En producción:**
+- Reglas, módulo `payroll` / paquete `pkg_hr`, permisos de admin y contador (`grant-payroll-permissions`), `checkPlanLimit`
+  y `setupCompany`, `payrollParameters/2026_v1` publicado (IECE 0,5 %, SECAP 0,5 % y divisor 240 **por criterio**).
+- **Las 27 callables de nómina desplegadas** (verificado con `firebase functions:list`): ciclo del rol, PDF, correo,
+  pago de roles, anticipos, cuentas, región, grupos, préstamos, décimos y vacaciones.
+- La regla de `payrollVacations` va en `firestore.rules` (commit `06f728e`, junto con cambios de facturación del usuario):
+  **no verificado** que esté publicada.
+
+**Sin publicar:** el **hosting de la web** (último release 2026-11-09): ninguna pantalla nueva de nómina se ve todavía en
+`accounting-system-a5c9f.web.app`. Antes de publicar, revisar que esta rama tenga lo de las demás (varias ramas publican).
+
+**Hecho (servidor + web), frente al sistema de nómina que usa hoy la empresa:**
+1. Pago de roles (desde la nómina aprobada, un asiento por pago, anular), anticipos a empleados (asiento de entrega +
+   novedad del mes ligada, tope 10 %), cuentas de nómina (25 claves, `settings/accounting.payrollAccounts`).
+2. Grupos de colaboradores con cuentas propias. Préstamos con cuotas y `startPeriod` (**la empresa no los usa**: para
+   ella los préstamos son anticipos; en Conectate están ocultos).
+3. Lotes de 13.º y 14.º acumulados (el pago descarga la provisión; un mes con décimo pagado no se reversa) y registro
+   de vacaciones (días por antigüedad, sin asiento, en transacción).
+4. Ficha del colaborador como el formulario actual; aporte IESS asumido (pasa a costo del empleador); **alta escribiendo
+   identificación y nombres** (el servidor busca o crea la persona, también por cédula + 001; no duplica); tipos de
+   colaborador del sistema actual (Accionistas, Comunes, Pasantes, Tiempo parcial, Construcción, solo clasifican).
+   **Contrato, jornada y gasto ya no se piden** (se escriben solo si vienen); **la región es una por empresa**
+   (`settings/accounting.payrollRegion`, Sierra por defecto, `savePayrollRegion`).
+5. Reportes (rol general, provisiones, acumulado anual, anticipos, préstamos, colaboradores) con CSV `;` y coma decimal.
+
+**Pruebas (2026-11-19):** Jest **142/142** de nómina; integración contra el emulador **15/15** (`test/payroll/`);
+reglas **839/839** (correr solas: después de la integración en el mismo emulador fallan dos casos ajenos). Nada probado
+en pantalla con datos reales.
+
+**Problemas vistos al desplegar:** la cuenta `back_end2@weconnect.com.ec` necesitó «Usuario de cuenta de servicio» sobre
+`509785089298-compute@developer.gserviceaccount.com`; «el plan no incluye empleados» = `employeesTotal` en 0 en el plan
+(se edita en Super Admin → Planes → Datos Maestros, o en el panel, rama `feat/nomina`; `onPlanUpdated` lo copia a las
+empresas). Un «Falta la persona» venía de una `upsertPayrollEmployee` vieja desplegada.
+
+**Pendiente:**
+- Publicar la web de FacturaEc y probar con datos reales (LEANDRO LEÓN o WECONNECT).
+- E6: impuesto a la renta y «Formulario Gastos Colaborador», RDEP, planilla IESS (el usuario no decidió si se hace con
+  criterios provisionales).
+- Preguntas para Jessica Zari: préstamos IESS, ajuste de décimos al gasto, aporte asumido en la base del IR, forma de
+  pago del cheque (hoy `20`), IECE/SECAP/divisor.
+- Migración desde el sistema actual (colaboradores, anticipos con saldo, décimos acumulados): sin decidir.
 
 ## Lo que más importa en este repo
 
-- ⛔ No desplegar sin orden del usuario. Functions siempre con nombre, y las nuevas se suman a
-  `scripts/deploy-node22.sh`.
-- ⛔ `git add` por archivo: `functions/lib` y `functions/node_modules` traen ruido conocido.
-- ⛔ Sin escritura del cliente en las colecciones de nómina. La exclusión va en
-  `hasOwnRules()`; probar con `test/rules/test.js` (emulador, puerto 8181).
-- ⛔ Callables con `requirePayrollRole` (solo `admin` y `accountant`; sin la excepción de
-  `super_admin` que tiene `requireCompanyRole`).
-- ⛔ No correr `scripts/seed-modules.ts`: pisa los ajustes del super admin. Los permisos van
-  por script a `companies/{cid}/roles/*`.
-- ⛔ Ningún valor legal en el código; parámetros en `payrollParameters/{año}_v{n}`.
+- ⛔ No desplegar ni publicar sin orden del usuario. Functions siempre con nombre; las nuevas se suman a
+  `scripts/deploy-node22.sh` (tandas 14 a 18 de nómina).
+- ⛔ `git add` por archivo: `functions/lib` y `functions/node_modules` traen ruido conocido. Puede haber cambios del
+  usuario en el árbol (facturación): no mezclarlos en commits de nómina, y avisar antes de un deploy de reglas, que
+  publica el `firestore.rules` del disco.
+- ⛔ Jest no corre en `functions/` (sin devDependencies, y `node_modules` está versionado): copiar `functions/` sin
+  `node_modules` ni `lib` a una carpeta aparte, `npm ci --ignore-scripts --legacy-peer-deps` y `npx jest payroll`.
+- ⛔ Emulador con Java 21 solo para ese comando (`JAVA_HOME=/opt/homebrew/opt/openjdk@21 …`); el Java por defecto es 17.
+- ⛔ Sin escritura del cliente en colecciones de nómina (exclusión en `hasOwnRules()`; probar con `test/rules/test.js`).
+- ⛔ Callables con `requirePayrollRole` (solo `admin` y `accountant`, sin `super_admin`) y `requirePayrollModule`.
+- ⛔ Todo movimiento de dinero: asiento + registro + saldos en **una** transacción; anular = reversa del asiento
+  (`payroll-posting.ts`), nunca borrar. Asientos sin nombres de empleados (`ANE-`, `PNO-`, `PRE-`).
+- ⛔ Campos de la ficha que una pantalla puede no mandar: escribir **solo si vienen** (no borrar al editar).
+- ⛔ No correr `scripts/seed-modules.ts` ni `seed-plans.ts`: pisan los ajustes del super admin.
+- ⛔ Ningún valor legal en el código; parámetros en `payrollParameters/{año}_v{n}` (una publicada no se edita: v2).
 - ⛔ PDF sin `makePublic()`.
+- ⛔ El usuario dice «Conectate», no «Conecta».
