@@ -136,7 +136,8 @@ jest.mock('../utils/sri-authorization', () => ({
 
 import { calculateModulo11 } from '../utils/sri-access-key';
 import {
-  REVERSAL_WAIT, ecuadorYear, portalImportDocuments, precheckAccessKey, periodStateOf, readImportRequest, voidBlocker,
+  REVERSAL_WAIT, ecuadorYear, pickRectifiedInvoice, portalImportDocuments, precheckAccessKey, periodStateOf, readImportRequest,
+  voidBlocker,
 } from '../channel-portal/portal-import-documents';
 import { generateReversalFromInvoice } from '../accounting/generate-reversal-entry';
 import { generateJournalEntryFromInvoice } from '../accounting/generate-journal-entry-from-invoice';
@@ -332,6 +333,36 @@ describe('portalImportDocuments', () => {
     expect(r.results[0]).toMatchObject({ status: 'imported', documentType: 'creditNote', total: 45.5 });
     expect(store.get(`${C}/invoices/${k}`)).toMatchObject({ isCreditNote: true, documentType: 'creditNote' });
     expect(store.get(`${C}/counters/invoices`)).toMatchObject({ 'NC_001_002_2026': 7 });
+  });
+
+  it('nota de crédito: se enlaza con su factura (rectifiedInvoiceId) si ya está en FacturaEc', async () => {
+    const kf = enElSri();                       // factura 001-002-000000101
+    await call({ companyId: 'c1', documents: [doc(kf)] });
+    const kn = enElSri({ cod: '04', sec: 7 });  // numDocModificado 001-002-000000101
+    const r = await call({ companyId: 'c1', documents: [doc(kn, 'mibuseta:nc:55')] });
+    expect(r.results[0]).toMatchObject({ status: 'imported', documentType: 'creditNote' });
+    expect(store.get(`${C}/invoices/${kn}`)).toMatchObject({
+      isCreditNote: true, rectifiedInvoiceNumber: '001-002-000000101', rectifiedInvoiceId: kf,
+    });
+    // La factura no se toca.
+    expect(store.get(`${C}/invoices/${kf}`)!.rectifiedInvoiceId).toBeUndefined();
+  });
+
+  it('nota de crédito en el mismo lote que su factura: también se enlaza', async () => {
+    const kf = enElSri();
+    const kn = enElSri({ cod: '04', sec: 7 });
+    const r = await call({ companyId: 'c1', documents: [doc(kf), doc(kn, 'mibuseta:nc:55')] });
+    expect(r.summary.byStatus).toEqual({ imported: 2 });
+    expect(store.get(`${C}/invoices/${kn}`)!.rectifiedInvoiceId).toBe(kf);
+  });
+
+  it('nota de crédito sin su factura en FacturaEc: queda sin rectifiedInvoiceId, como antes', async () => {
+    const kn = enElSri({ cod: '04', sec: 7 });
+    const r = await call({ companyId: 'c1', documents: [doc(kn, 'mibuseta:nc:55')] });
+    expect(r.results[0].status).toBe('imported');
+    const nc = store.get(`${C}/invoices/${kn}`)!;
+    expect(nc.rectifiedInvoiceNumber).toBe('001-002-000000101');
+    expect('rectifiedInvoiceId' in nc).toBe(false);
   });
 
   it('anulada en Mi Buseta: se importa anulada y ningún trigger la contabiliza', async () => {
@@ -614,6 +645,19 @@ describe('anulación posterior a la importación', () => {
 });
 
 describe('reglas puras', () => {
+  it('pickRectifiedInvoice', () => {
+    const f = (id: string, data: Record<string, any>) => ({ id, data });
+    // Una sola factura con ese número.
+    expect(pickRectifiedInvoice([f('a', { customerTaxId: '0999' })], '0912345678')).toBe('a');
+    // Las notas de crédito no cuentan.
+    expect(pickRectifiedInvoice([f('nc', { isCreditNote: true }), f('a', {})], '0912345678')).toBe('a');
+    expect(pickRectifiedInvoice([f('nc', { documentType: 'creditNote' })], '0912345678')).toBeNull();
+    // Varias: gana la única del mismo cliente; si ninguna o varias del cliente, ambigua.
+    expect(pickRectifiedInvoice([f('a', { customerTaxId: '0999' }), f('b', { customerTaxId: '0912345678' })], '0912345678')).toBe('b');
+    expect(pickRectifiedInvoice([f('a', { customerTaxId: '0999' }), f('b', { customerTaxId: '0888' })], '0912345678')).toBeNull();
+    expect(pickRectifiedInvoice([f('a', { customerTaxId: '0912345678' }), f('b', { customerTaxId: '0912345678' })], '0912345678')).toBeNull();
+    expect(pickRectifiedInvoice([], '0912345678')).toBeNull();
+  });
   it('periodStateOf', () => {
     expect(periodStateOf([])).toBe('none');
     expect(periodStateOf([{ status: 'locked' }])).toBe('none');

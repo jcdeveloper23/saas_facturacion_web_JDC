@@ -229,6 +229,28 @@ export function periodStateOf(periods: Array<{ status?: unknown }>): PeriodState
 const isVoidedDoc = (d: Record<string, any>) => d['isVoid'] === true || d['status'] === 'void';
 const isCreditNoteDoc = (d: Record<string, any>) => d['isCreditNote'] === true || d['documentType'] === 'creditNote';
 
+/**
+ * La factura que rectifica una nota de crédito importada, entre las facturas de
+ * la empresa con `fullNumber` igual al `numDocModificado` del XML. Sin esto la
+ * nota solo llevaba `rectifiedInvoiceNumber` y las pantallas de FacturaEc, que
+ * enlazan por `rectifiedInvoiceId`, no la asociaban a su factura.
+ *   - descarta notas de crédito;
+ *   - si exactamente una coincide además en la cédula/RUC del cliente, esa;
+ *   - si no, si hay exactamente una factura con ese número, esa;
+ *   - en otro caso (ninguna o ambigua), null: se deja sin enlazar, como antes.
+ * Solo enlaza; no toca saldos ni asientos.
+ */
+export function pickRectifiedInvoice(
+  candidates: Array<{ id: string; data: Record<string, any> }>, buyerTaxId: string,
+): string | null {
+  const invoicesOnly = candidates.filter((c) => !isCreditNoteDoc(c.data));
+  const taxId = buyerTaxId.trim();
+  const sameCustomer = taxId === '' ? [] : invoicesOnly.filter((c) => String(c.data['customerTaxId'] ?? '').trim() === taxId);
+  if (sameCustomer.length === 1) return sameCustomer[0].id;
+  if (sameCustomer.length > 1) return null;
+  return invoicesOnly.length === 1 ? invoicesOnly[0].id : null;
+}
+
 /** Resultado `duplicate` a partir del documento que ya está en FacturaEc. */
 export function duplicateResult(
   input: Pick<InputDocument, 'accessKey' | 'externalId'>, existing: Record<string, any>, period: PeriodState,
@@ -603,6 +625,19 @@ export async function importDocuments(
     const inFirestore = r.authorizedXml.length <= MAX_FIRESTORE_XML_CHARS;
     const storagePath = `companies/${companyId}/imported-xml/${d.accessKey}.xml`;
     try {
+      // Nota de crédito: enlazar con su factura si ya está en FacturaEc (ver pickRectifiedInvoice).
+      // Un fallo aquí no frena la importación: solo queda sin enlazar, como antes.
+      let rectifiedInvoiceId: string | null = null;
+      const rectifiedNumber = isCreditNote(d) ? d.modifiedDocNumber.trim() : '';
+      if (rectifiedNumber) {
+        try {
+          const q = await invoices.where('fullNumber', '==', rectifiedNumber).get();
+          rectifiedInvoiceId = pickRectifiedInvoice(q.docs.map((x) => ({ id: x.id, data: x.data() })), d.buyerId);
+        } catch (e: any) {
+          console.warn('[portalImportDocuments] No se pudo buscar la factura de la nota de crédito',
+            { companyId, accessKey: d.accessKey, rectifiedNumber, error: e?.message });
+        }
+      }
       if (!inFirestore) {
         await admin.storage().bucket().file(storagePath)
           .save(r.authorizedXml, { contentType: 'application/xml; charset=utf-8', resumable: false });
@@ -631,6 +666,7 @@ export async function importDocuments(
           importedAt: now,
           updatedAt: now,
         };
+        if (rectifiedInvoiceId) record.rectifiedInvoiceId = rectifiedInvoiceId;
         if (r.input.voided) {
           // Anulada en Mi Buseta antes de importarse: nace anulada (ver cabecera).
           Object.assign(record, {
