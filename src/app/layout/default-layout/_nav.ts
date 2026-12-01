@@ -187,8 +187,28 @@ export const navItems: INavData[] = [
     children: [
       { name: 'Cuentas Bancarias', url: '/accounting/bank-accounts', icon: 'nav-icon-bullet' },
       { name: 'Conciliar', url: '/accounting/bank-reconciliation', icon: 'nav-icon-bullet' },
-      { name: 'Anticipos', url: '/accounting/advances', icon: 'nav-icon-bullet' },
+      { name: 'Anticipos de clientes', url: '/accounting/advances', icon: 'nav-icon-bullet' },
+      { name: 'Anticipos a proveedores', url: '/accounting/supplier-advances', icon: 'nav-icon-bullet' },
       { name: 'Caja Chica', url: '/accounting/petty-cash', icon: 'nav-icon-bullet' }
+    ]
+  },
+  // Nómina (PLAN_NOMINA.md E5): respaldo estático; el menú real sale de /modules.
+  {
+    name: 'Nómina',
+    url: '/payroll',
+    iconComponent: { name: 'cil-people' },
+    attributes: { module: 'payroll', permission: 'payroll.view' },
+    children: [
+      { name: 'Nóminas', url: '/payroll/runs', icon: 'nav-icon-bullet' },
+      { name: 'Empleados', url: '/payroll/employees', icon: 'nav-icon-bullet' },
+      { name: 'Grupos', url: '/payroll/groups', icon: 'nav-icon-bullet' },
+      { name: 'Anticipos', url: '/payroll/advances', icon: 'nav-icon-bullet' },
+      { name: 'Préstamos', url: '/payroll/loans', icon: 'nav-icon-bullet' },
+      { name: 'Décimos', url: '/payroll/bonuses', icon: 'nav-icon-bullet' },
+      { name: 'Vacaciones', url: '/payroll/vacations', icon: 'nav-icon-bullet' },
+      { name: 'Cuentas', url: '/payroll/accounts', icon: 'nav-icon-bullet' },
+      { name: 'Reportes', url: '/payroll/reports', icon: 'nav-icon-bullet' },
+      { name: 'Parámetros', url: '/payroll/parameters', icon: 'nav-icon-bullet' }
     ]
   },
   {

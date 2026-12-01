@@ -91,7 +91,11 @@ export { generateJournalEntryFromRetention }    from './accounting/generate-jour
 export { generateJournalEntryFromReceivedRetention } from './accounting/generate-journal-entry-from-received-retention';
 // Anticipos de clientes (E1, 2026-10-14): todo en callables con transacción.
 export { registerAdvance, applyAdvance, unapplyAdvance, voidAdvance } from './accounting/advances/advance-callables';
+export { registerSupplierAdvance, applySupplierAdvance } from './accounting/advances/supplier-advance-callables';
+export { refundAdvance } from './accounting/advances/advance-refund-callables';
 export { registerCashVoucher, voidCashVoucher, collectInvoicePayment } from './accounting/cash-vouchers/cash-voucher-callables';
+// Corregir fecha, referencia y notas de un cobro o pago (2026-11-16).
+export { editPaymentDetails } from './accounting/payments/edit-payment-callables';
 export { generateJournalEntryFromCreditNote }   from './accounting/generate-journal-entry-from-credit-note';
 export { generateJournalEntryFromDebitNote }    from './accounting/generate-journal-entry-from-debit-note';
 export { generateReversalFromInvoice, generateReversalFromDebitNote, generateReversalFromRetention, generateReversalFromPurchase, generateReversalFromReceivedRetention } from './accounting/generate-reversal-entry';
@@ -101,12 +105,30 @@ export { generateJournalEntryFromPurchasePayment } from './accounting/generate-j
 export { regenerateJournalEntry }               from './accounting/regenerate-journal-entry';
 export { redoPurchaseEntry }                    from './accounting/redo-purchase-entry';
 export { voidReceivedPurchase }                 from './accounting/void-received-purchase';
+export { deleteCancelledPurchase }              from './accounting/delete-cancelled-purchase';
 export { backfillNotRequiredInvoices }          from './accounting/backfill-not-required-invoices';
 export { closeAccountingPeriod }                from './accounting/close-accounting-period';
 export { generateOpeningEntry }                 from './accounting/generate-opening-entry';
 export { generateAccountingPdf }                from './accounting/generate-accounting-pdf';
 export { generateAts }                          from './accounting/ats/generate-ats';
 export { auditLogJournalEntries, auditLogChartOfAccounts, auditLogAccountingPeriods } from './accounting/audit-log-trigger';
+
+// Nómina y roles de pago (PLAN_NOMINA.md E3). Solo admin y contador (requirePayrollRole).
+export { upsertPayrollEmployee, savePayrollNovelties } from './payroll/payroll-employee-callables';
+export { createPayrollRun, recalculatePayrollRun, approvePayrollRun, reversePayrollRun } from './payroll/payroll-run-callables';
+export { getPayslipPdf } from './payroll/payroll-pdf';
+export { sendPayslipEmails } from './payroll/payroll-email';
+export { payPayrollRun, voidPayrollPayment } from './payroll/payroll-payment-callables';
+export {
+  registerPayrollAdvance, voidPayrollAdvance, getPayrollAccounts, savePayrollAccounts, savePayrollRegion,
+} from './payroll/payroll-advance-callables';
+export {
+  upsertPayrollGroup, deletePayrollGroup, createPayrollLoan, updatePayrollLoan, cancelPayrollLoan,
+} from './payroll/payroll-group-loan-callables';
+export {
+  createPayrollBonusRun, recalculatePayrollBonusRun, payPayrollBonusRun, voidPayrollBonusRun,
+} from './payroll/payroll-bonus-run-callables';
+export { getPayrollVacationBalance, registerPayrollVacation, voidPayrollVacation } from './payroll/payroll-vacation-callables';
 
 // Users
 export { createCompanyUser } from './users/create-company-user';

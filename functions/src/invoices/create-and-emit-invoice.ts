@@ -24,6 +24,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import { AdditionalInfoField, validateAdditionalInfoInput } from '../utils/additional-info';
 import { buyerTaxIdProblem } from '../utils/ecuador-tax-id';
+import { callerMayIssueInvoices } from './invoice-issuer';
 import {
   canUseEmissionPoint,
   formatEmissionPoint,
@@ -54,7 +55,10 @@ export interface ExternalCustomer {
   taxIdType: string;
   name: string;
   email?: string;
+  /** Opcional. Va al XML (`direccionComprador`) y al RIDE. */
   address?: string;
+  /** Opcional. Va al RIDE y a la «Información adicional» del XML. */
+  phone?: string;
   /**
    * Id de la ficha en `companies/{cid}/personas`, si el cliente ya existe allí
    * (Conecta la crea antes de emitir con «Guardar en Clientes»). Se guarda en
@@ -104,6 +108,14 @@ export interface CreateInvoicePayload {
    */
   replacesInvoiceId?: string;
   replacesInvoiceNumber?: string;
+  /**
+   * Centro de costo de la factura (`cost_centers/{id}`). El asiento que genera
+   * `generateJournalEntryFromInvoice` lo copia en todas sus líneas. Se guarda
+   * solo si existe en la empresa y está activo, con su nombre de la ficha; si
+   * no, la factura se emite igual, sin centro. `costCenterName` se ignora.
+   */
+  costCenterId?: string;
+  costCenterName?: string;
   lines: ExternalInvoiceLine[];
   paymentMethods?: ExternalPaymentMethod[];
   notes?: string;
@@ -256,6 +268,12 @@ export function calculateLineTotals(lines: ExternalInvoiceLine[]) {
  * Valida los campos mínimos requeridos del payload.
  * Lanza HttpsError 'invalid-argument' con detalle del primer error encontrado.
  */
+/** Un dato opcional del comprador: una sola línea, con tope, o null si viene vacío. */
+function optionalText(v: unknown, max: number): string | null {
+  const s = String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  return s || null;
+}
+
 function validatePayload(data: CreateInvoicePayload): void {
   if (!data.customer?.taxId)  throw new HttpsError('invalid-argument', 'customer.taxId es requerido.');
   if (!data.customer?.name)   throw new HttpsError('invalid-argument', 'customer.name es requerido.');
@@ -347,11 +365,22 @@ export const createAndEmitInvoice = onCall(
     }
 
     const companyId = data.companyId;
+    const db  = admin.firestore();
+
+    // Ser de la empresa no basta: emiten los roles de canWrite() y el
+    // contador si su empresa lo permite (2026-11-19, invoice-issuer.ts).
+    if (!(await callerMayIssueInvoices(db, companyId, callerRole))) {
+      throw new HttpsError(
+        'permission-denied',
+        callerRole === 'accountant'
+          ? 'Tu empresa no permite que los contadores emitan facturas. El administrador lo activa en «Permisos de la empresa».'
+          : 'Tu rol no puede emitir facturas.',
+      );
+    }
 
     // ── 2. Validar payload ───────────────────────────────────────────────────
     validatePayload(data);
 
-    const db  = admin.firestore();
     const now = admin.firestore.Timestamp.now();
 
     // La información adicional se valida contra el tope del SRI contando los
@@ -409,6 +438,16 @@ export const createAndEmitInvoice = onCall(
     if (pedidoReemplazo && !pedidoReemplazo.includes('/')) {
       const anterior = await db.doc(`companies/${companyId}/invoices/${pedidoReemplazo}`).get();
       if (anterior.exists) replacesInvoiceId = pedidoReemplazo;
+    }
+    const pedidoCentro = `${data.costCenterId ?? ''}`.trim();
+    let costCenter: { id: string; name: string } | null = null;
+    if (pedidoCentro && !pedidoCentro.includes('/')) {
+      const centro = await db.doc(`companies/${companyId}/cost_centers/${pedidoCentro}`).get();
+      if (centro.exists && centro.data()?.['isActive'] !== false) {
+        costCenter = { id: pedidoCentro, name: `${centro.data()?.['name'] ?? ''}` };
+      } else {
+        console.warn('[createAndEmitInvoice] costCenterId inexistente o inactivo, se ignora');
+      }
     }
 
     if (!sri?.establishment || !sri?.emissionPoint) {
@@ -503,7 +542,9 @@ export const createAndEmitInvoice = onCall(
         customerTaxId:       data.customer.taxId,
         customerTaxIdType:   data.customer.taxIdType,
         customerEmail:       data.customer.email  ?? null,
-        customerAddress:     data.customer.address ?? null,
+        customerAddress:     optionalText(data.customer.address, 300),
+        customerPhone:       optionalText(data.customer.phone, 30),
+        ...(costCenter ? { costCenterId: costCenter.id, costCenterName: costCenter.name } : {}),
 
         // ── Líneas ──────────────────────────────────────────────────────────
         lines: mappedLines.map(l => ({

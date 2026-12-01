@@ -1247,6 +1247,27 @@ const num = v => ({ doubleValue: v });
     await expectStatus('anticipos: sus notas sí',
       await patch('companies/c1/invoices/fA2', admin, { notes: str('ok') }), S.OK);
 
+    // Anticipos a proveedores cruzados con compras (2026-11-13).
+    await seed('companies/c1/purchases', 'pA1', { status: str('received'), isPaid: bool(false), total: num(115),
+      advancesApplied: advAcc(5000, 1, 'apr1') });
+    await seed('companies/c1/purchases', 'pA2', { status: str('paid'), isPaid: bool(true), total: num(115),
+      paidBy: str('advances'), advancesApplied: advAcc(11500, 1, 'apr2') });
+    await seed('companies/c1/purchases', 'pA3', { status: str('received'), isPaid: bool(false), total: num(115) });
+    await expectStatus('anticipos a proveedores: ni el admin crea uno desde el cliente',
+      await create('companies/c1/advances', 'apr9', admin, { partyType: str('supplier'), amountCents: int(100) }), S.DENIED);
+    await expectStatus('anticipos a proveedores: el acumulado de la compra no se toca desde el cliente',
+      await patch('companies/c1/purchases/pA3', admin, { advancesApplied: advAcc(11500, 1, 'x') }), S.DENIED);
+    await expectStatus('anticipos a proveedores: una compra no nace con el acumulado',
+      await create('companies/c1/purchases', 'pA9', admin, { status: str('draft'), total: num(10),
+        advancesApplied: advAcc(1000, 1, 'x') }), S.DENIED);
+    await expectStatus('anticipos a proveedores: con cruce parcial, el resto se paga por banco',
+      await patch('companies/c1/purchases/pA1', conta, { status: str('paid'), isPaid: bool(true),
+        paidAt: ts(), paymentBankAccountId: str('b1') }), S.OK);
+    await expectStatus('anticipos a proveedores: una pagada con anticipos NO se des-paga desde el cliente',
+      await patch('companies/c1/purchases/pA2', admin, { isPaid: bool(false) }), S.DENIED);
+    await expectStatus('anticipos a proveedores: ni se le pone un banco',
+      await patch('companies/c1/purchases/pA2', admin, { paymentBankAccountId: str('b1') }), S.DENIED);
+
     // Retención recibida con anticipos: retenido + anticipos ≤ total (115,00).
     const rrA = (invoiceId, iva, renta, base) => ({
       invoiceId: str(invoiceId), invoiceNumber: str('001-001-000000011'), number: str('001-001-000000124'),
@@ -1466,6 +1487,124 @@ const num = v => ({ doubleValue: v });
       await create('companies/c1/invoices', 'cn5', conta, { ...nc(), status: str('draft') }), S.DENIED);
     await expectStatus('el permiso es del contador: solo lectura sigue sin crear NC',
       await create('companies/c1/invoices', 'cn6', token({ uid: 'ro1', role: 'read_only', companyId: 'c1' }), nc()), S.DENIED);
+  }
+
+  // ── el contador da de alta clientes si su empresa le deja facturar (2026-11-19) ─
+  {
+    const persona = (roles) => ({ taxId: str('0102030405'), name: str('CLIENTE NUEVO'), roles: list(roles) });
+    await seed('companies/c1/settings', 'permissions', { accountantCanIssueCreditNotes: bool(true) });
+    await expectStatus('contador NO crea un cliente sin su permiso (el de NC no le vale)',
+      await create('companies/c1/personas', 'cliF1', conta, persona(['customer'])), S.DENIED);
+    await expectStatus('el contador NO enciende su permiso de facturar',
+      await patch('companies/c1/settings/permissions', conta, { accountantCanIssueInvoices: bool(true) }), S.DENIED);
+    await expectStatus('el admin enciende el permiso de facturar del contador',
+      await patch('companies/c1/settings/permissions', admin, { accountantCanIssueInvoices: bool(true) }), S.OK);
+    await expectStatus('con el permiso, el contador crea un cliente',
+      await create('companies/c1/personas', 'cliF2', conta, persona(['customer'])), S.OK);
+    await expectStatus('con el permiso, el contador NO crea un cliente-proveedor',
+      await create('companies/c1/personas', 'cliF3', conta, persona(['customer', 'supplier'])), S.DENIED);
+    await expectStatus('con el permiso, el contador NO crea un cliente con datos de nómina',
+      await create('companies/c1/personas', 'cliF4', conta, {
+        ...persona(['customer']), employeeData: { mapValue: { fields: { salary: { doubleValue: 500 } } } } }), S.DENIED);
+    await expectStatus('con el permiso, el contador sigue sin editar la ficha de un cliente',
+      await patch('companies/c1/personas/cliF2', conta, { name: str('OTRO NOMBRE') }), S.DENIED);
+    await expectStatus('el permiso es del contador: solo lectura sigue sin crear clientes',
+      await create('companies/c1/personas', 'cliF5', token({ uid: 'ro1', role: 'read_only', companyId: 'c1' }),
+        persona(['customer'])), S.DENIED);
+  }
+
+  // ── nómina: la leen admin y contador, nadie la escribe (PLAN_NOMINA.md §6.3, E2) ─
+  // Sueldos y roles: el vendedor, el cajero y solo lectura no los ven (D-N2), y
+  // tampoco el super admin ni el admin del canal (sus tokens no llevan
+  // companyId). Escribir es solo del servidor, ni el admin. Se prueba `get` y
+  // `list` por separado en cada colección, y también que la regla por defecto
+  // (la que deja escribir a admin, seller y cashier) no les aplique.
+  {
+    const lectura = token({ uid: 'ro2', role: 'read_only', companyId: 'c1' });
+    const colecciones = ['payrollEmployees', 'payrollGroups', 'payrollNovelties', 'payrollPeriods',
+      'payrollRuns', 'payslips', 'payrollBonusRuns', 'payrollLoans', 'payrollPayments', 'payrollAdvances', 'payrollVacations'];
+    for (const c of colecciones) await seed(`companies/c1/${c}`, 'n1', { status: str('draft'), salaryCents: num(100000) });
+
+    const leen = [['admin', admin], ['contador', conta]];
+    const noLeen = [['vendedor', seller], ['cajero', cashier], ['solo lectura', lectura], ['super admin', superAdm],
+      ['admin del canal', canal], ['admin de otra empresa', ajeno]];
+    for (const c of colecciones) {
+      for (const [quien, t] of leen) {
+        await expectStatus(`${quien} lee ${c} (get)`, await req(`companies/c1/${c}/n1`, t), S.OK);
+        await expectStatus(`${quien} lista ${c}`, await req(`companies/c1/${c}`, t), S.OK);
+      }
+      for (const [quien, t] of noLeen) {
+        await expectStatus(`${quien} NO lee ${c} (get)`, await req(`companies/c1/${c}/n1`, t), S.DENIED);
+        await expectStatus(`${quien} NO lista ${c}`, await req(`companies/c1/${c}`, t), S.DENIED);
+      }
+      for (const [quien, t] of [...leen, ['vendedor', seller], ['cajero', cashier], ['super admin', superAdm]]) {
+        await expectStatus(`${quien} NO crea en ${c}`,
+          await create(`companies/c1/${c}`, `x-${quien.replace(/\s/g, '')}`, t, { salaryCents: num(1) }), S.DENIED);
+        await expectStatus(`${quien} NO edita ${c}`,
+          await patch(`companies/c1/${c}/n1`, t, { salaryCents: num(1) }), S.DENIED);
+        await expectStatus(`${quien} NO borra en ${c}`, await del(`companies/c1/${c}/n1`, t), S.DENIED);
+      }
+    }
+
+    // Parámetros legales: de la plataforma, se leen con sesión y no se escriben.
+    await seed('payrollParameters', '2026_v1', { year: num(2026), version: num(1), status: str('draft'), sbu: num(482) });
+    await expectStatus('el contador lee los parámetros de nómina',
+      await req('payrollParameters/2026_v1', conta), S.OK);
+    await expectStatus('el vendedor también (no son datos de nadie)',
+      await req('payrollParameters/2026_v1', seller), S.OK);
+    await expectStatus('sin sesión NO se leen los parámetros',
+      await fetch(`http://${process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8181'}/v1/projects/${
+        process.env.GCLOUD_PROJECT || 'demo-facturaec'}/databases/(default)/documents/payrollParameters/2026_v1`),
+      S.DENIED);
+    for (const [quien, t] of [['admin', admin], ['super admin', superAdm]]) {
+      await expectStatus(`${quien} NO publica parámetros desde el navegador`,
+        await patch('payrollParameters/2026_v1', t, { status: str('published') }), S.DENIED);
+    }
+
+    // «Clientes y proveedores» sigue funcionando: el vendedor edita una persona sin datos de nómina.
+    await seed('companies/c1/personas', 'empN', { name: str('EMPLEADO'), roles: list(['employee']) });
+    await expectStatus('el vendedor edita una persona empleada sin sueldo (E1 no rompe la ficha)',
+      await patch('companies/c1/personas/empN', seller, { name: str('EMPLEADO DOS') }), S.OK);
+  }
+
+  // ── eliminar compras canceladas que no movieron nada (2026-11-26) ────────────
+  {
+    const cancelada = (extra = {}) => ({ status: str('cancelled'), isVoid: bool(true), stockProcessed: bool(false),
+      isPaid: bool(false), total: num(10), ...extra });
+    await seed('companies/c1/settings', 'permissions', {});
+    await seed('companies/c1/purchases', 'delA', cancelada());
+    await seed('companies/c1/purchases', 'delB', cancelada());
+    await seed('companies/c1/purchases', 'delC', cancelada());
+    await seed('companies/c1/purchases', 'delAnulada', cancelada({ accountingEntryId: str('je1'),
+      reversalEntryId: str('je2'), voidReason: str('duplicada') }));
+    await seed('companies/c1/purchases', 'delMotivo', cancelada({ voidReason: str('duplicada') }));
+    await seed('companies/c1/purchases', 'delStock', cancelada({ stockProcessed: bool(true) }));
+    await seed('companies/c1/purchases', 'delRet', cancelada({ retentionId: str('r1') }));
+    await seed('companies/c1/purchases', 'delLiq', cancelada({ issuedByCompany: bool(true) }));
+    await seed('companies/c1/purchases', 'delEnv', { status: str('sent'), total: num(10) });
+
+    await expectStatus('el admin elimina una compra cancelada que no movió nada',
+      await del('companies/c1/purchases/delA', admin), S.OK);
+    await expectStatus('el contador NO elimina sin el permiso de su empresa',
+      await del('companies/c1/purchases/delB', conta), S.DENIED);
+    await expectStatus('el contador NO enciende el permiso de eliminar compras',
+      await patch('companies/c1/settings/permissions', conta, { accountantCanDeletePurchases: bool(true) }), S.DENIED);
+    await expectStatus('el admin enciende el permiso del contador',
+      await patch('companies/c1/settings/permissions', admin, { accountantCanDeletePurchases: bool(true) }), S.OK);
+    await expectStatus('con el permiso, el contador elimina una cancelada que no movió nada',
+      await del('companies/c1/purchases/delB', conta), S.OK);
+    await expectStatus('el permiso es del contador: el vendedor NO elimina',
+      await del('companies/c1/purchases/delC', seller), S.DENIED);
+    await expectStatus('el cajero NO elimina',
+      await del('companies/c1/purchases/delC', cashier), S.DENIED);
+    await expectStatus('el contador NO elimina una compra enviada (se cancela primero)',
+      await del('companies/c1/purchases/delEnv', conta), S.DENIED);
+    for (const [id, que] of [['delAnulada', 'anulada tras recibirla (con asiento y reversa)'],
+      ['delMotivo', 'anulada con motivo'], ['delStock', 'que movió inventario'],
+      ['delRet', 'con retención'], ['delLiq', 'que es una liquidación nuestra']]) {
+      await expectStatus(`el admin NO elimina una cancelada ${que}`,
+        await del(`companies/c1/purchases/${id}`, admin), S.DENIED);
+    }
   }
   report();
 })();

@@ -1,0 +1,69 @@
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">Empleados</h4>
+    <small class="text-secondary">Las personas en la nómina de la empresa</small>
+  </div>
+  <button cButton color="primary" size="sm" (click)="openNew()">+ Nuevo colaborador</button>
+</div>
+
+<app-payroll-tabs />
+
+<div class="d-flex flex-wrap gap-2 mb-3">
+  <button cButton size="sm" [color]="filter() === 'active' ? 'success' : 'light'" (click)="filter.set('active')">
+    Activos <c-badge color="light" textColor="dark" class="ms-1">{{ active().length }}</c-badge>
+  </button>
+  <button cButton size="sm" [color]="filter() === 'inactive' ? 'secondary' : 'light'" (click)="filter.set('inactive')">
+    Inactivos <c-badge color="light" textColor="dark" class="ms-1">{{ employees().length - active().length }}</c-badge>
+  </button>
+  <button cButton size="sm" [color]="filter() === '' ? 'info' : 'light'" (click)="filter.set('')">
+    Todos <c-badge color="light" textColor="dark" class="ms-1">{{ employees().length }}</c-badge>
+  </button>
+  <input cFormControl class="ms-auto" style="max-width: 320px" placeholder="Buscar por nombre, cédula o IESS…"
+         [ngModel]="search()" (ngModelChange)="search.set($event)" />
+</div>
+
+<c-card>
+  @if (loading()) {
+    <c-card-body class="text-center py-5"><c-spinner color="primary"></c-spinner></c-card-body>
+  } @else if (error()) {
+    <c-card-body><c-alert color="warning" class="mb-0">{{ error() }}</c-alert></c-card-body>
+  } @else if (rows().length === 0) {
+    <c-card-body class="text-center text-secondary py-5">
+      {{ employees().length ? 'Ningún empleado coincide con el filtro.' : 'Todavía no hay empleados en la nómina.' }}
+    </c-card-body>
+  } @else {
+    <div class="table-responsive">
+      <table class="table table-hover mb-0 align-middle">
+        <thead>
+          <tr>
+            <th>Empleado</th><th>Ingreso</th>
+            <th>Grupo</th><th class="text-end">Sueldo</th><th>Estado</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (e of rows(); track e.id) {
+            <tr role="button" (click)="openEdit(e)">
+              <td>{{ e.name }}<br /><small class="text-secondary">{{ e.taxId }}</small></td>
+              <td>{{ e.hireDate | date: 'dd/MM/yyyy' }}</td>
+              <td class="small">{{ groupName(e.groupId) || '—' }}</td>
+              <td class="text-end font-monospace">{{ money(e.salaryCents) }}</td>
+              <td>
+                <c-badge [color]="e.isActive ? 'success' : 'secondary'">{{ e.isActive ? 'Activo' : 'Inactivo' }}</c-badge>
+                @if (e.assumesIessPersonal) { <c-badge color="info" class="ms-1" title="La empresa paga el aporte personal">Aporte asumido</c-badge> }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</c-card>
+
+<c-alert color="info" class="mt-3 small">
+  Al dar de alta a un colaborador se crea (o se reutiliza, si ya existe la identificación) su ficha en Clientes y
+  proveedores. El sueldo y los datos laborales solo los ven el administrador y el contador.
+</c-alert>
+
+@if (showModal()) {
+  <app-payroll-employee-form-modal [employee]="editing()" [groups]="groups()" (closed)="showModal.set(false)" />
+}

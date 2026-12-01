@@ -42,6 +42,8 @@ export interface InvoiceXmlPayment {
 export interface InvoiceXmlDoc {
   customerName: string;
   customerTaxId: string;
+  /** Opcional: sin ella no se escribe `direccionComprador`. */
+  customerAddress?: string | null;
   subtotal?: number;
   netAmount?: number;
   grossAmount?: number;
@@ -173,6 +175,9 @@ export function buildInvoiceXml(input: InvoiceXmlInput): string {
   infoFactura.ele('tipoIdentificacionComprador').txt(h.tipoIdentificacionComprador);
   infoFactura.ele('razonSocialComprador').txt(invoice.customerName);
   infoFactura.ele('identificacionComprador').txt(invoice.customerTaxId);
+  // Opcional en el XSD (minOccurs 0, 1–300, sin saltos de línea): vacía no va.
+  const direccionComprador = String(invoice.customerAddress ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (direccionComprador) infoFactura.ele('direccionComprador').txt(direccionComprador);
   infoFactura.ele('totalSinImpuestos').txt(a.totalSinImpuestos.toFixed(2));
   infoFactura.ele('totalDescuento').txt(a.totalDescuento.toFixed(2));
 

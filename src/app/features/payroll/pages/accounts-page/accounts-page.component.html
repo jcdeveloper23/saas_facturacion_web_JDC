@@ -1,0 +1,29 @@
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">Cuentas de nómina</h4>
+    <small class="text-secondary">La cuenta del plan para cada concepto del asiento de la nómina</small>
+  </div>
+  <div class="d-flex gap-2">
+    <button cButton color="secondary" variant="outline" size="sm" (click)="discard()" [disabled]="saving() || changedCount() === 0">Descartar</button>
+    <button cButton color="primary" size="sm" (click)="save()" [disabled]="saving() || loading() || changedCount() === 0">
+      @if (saving()) { <c-spinner size="sm" class="me-1"></c-spinner> } Guardar @if (changedCount()) { ({{ changedCount() }}) }
+    </button>
+  </div>
+</div>
+
+<app-payroll-tabs />
+
+<c-alert color="info" class="py-2 small mb-3">
+  Deja vacía una cuenta para usar la sugerida. Solo se aceptan cuentas de movimiento activas del plan. Los cambios rigen
+  para las nóminas que se aprueben desde ahora; las ya aprobadas conservan su asiento.
+</c-alert>
+
+@if (loading()) {
+  <div class="text-center py-5"><c-spinner color="primary"></c-spinner></div>
+} @else if (error()) {
+  <c-alert color="warning">{{ error() }}</c-alert>
+} @else {
+  <c-card>
+    <app-payroll-account-table [edits]="edits" [baseline]="baseline" [saved]="view()?.saved ?? {}" [accounts]="accounts()" />
+  </c-card>
+}

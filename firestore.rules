@@ -143,6 +143,9 @@ service cloud.firestore {
       return ['stockProcessed', 'stockProcessedAt', 'stockError',
               'accountingEntryId', 'accountingError', 'reversalEntryId', 'reversalError',
               'paymentEntryId', 'cashVouchersApplied', 'paidBy', 'paymentVoucherId',
+              // Anticipos a proveedores (2026-11-13): el acumulado lo escriben
+              // solo applySupplierAdvance / unapplyAdvance.
+              'advancesApplied',
               // Liquidación de compra (codDoc 03, 2026-11-05): la marca, su
               // número y lo del SRI los escribe solo el servidor.
               'issuedByCompany', 'settlement', 'accessKey', 'codigoNumerico',
@@ -180,7 +183,7 @@ service cloud.firestore {
       return request.resource.data.get('stockProcessed', false) == false
           && !request.resource.data.keys().hasAny(['stockProcessedAt', 'stockError',
                'accountingEntryId', 'accountingError', 'reversalEntryId', 'paymentEntryId',
-               'cashVouchersApplied', 'paidBy', 'paymentVoucherId',
+               'cashVouchersApplied', 'paidBy', 'paymentVoucherId', 'advancesApplied',
                // La liquidación de compra la crea solo issuePurchaseSettlement (2026-11-05).
                'issuedByCompany', 'settlement'])
           && request.resource.data.get('status', 'draft') in ['draft', 'sent', 'received'];
@@ -207,7 +210,12 @@ service cloud.firestore {
           && request.resource.data.get('status', '') in [resource.data.get('status', ''), 'paid']
           // Con comprobantes de egreso (2026-10-16): ni se paga a mano el
           // resto ni se des-paga; se registra otro comprobante o se anula.
-          && cashVouchersPaymentGuard();
+          && cashVouchersPaymentGuard()
+          // Pagada con anticipos a proveedores (2026-11-13): no se des-paga a
+          // mano; se deshace el cruce con unapplyAdvance.
+          && (resource.data.get('paidBy', '') != 'advances'
+              || !request.resource.data.diff(resource.data).affectedKeys()
+                    .hasAny(['status', 'isPaid', 'paidAt', 'paymentBankAccountId']));
     }
 
     // La compra recibida queda ligada a su retención (2026-10-06): solo
@@ -315,8 +323,22 @@ service cloud.firestore {
         'manufacturers', 'orders', 'personas', 'products', 'purchases', 'quotes',
         'retentions', 'stock-movements', 'stock-transfers', 'suppliers', 'tax_declarations',
         'tm-members', 'tm-positions', 'tm-projects', 'tm-requests', 'tm-specialties',
-        'tm-tasks', 'tm-timesheets', 'usage', 'warehouses'
+        'tm-tasks', 'tm-timesheets', 'usage', 'warehouses',
+        // Nómina (PLAN_NOMINA.md §6.2, E2): solo la escribe el servidor.
+        'payrollEmployees', 'payrollGroups', 'payrollNovelties', 'payrollPeriods',
+        'payrollRuns', 'payslips', 'payrollBonusRuns', 'payrollLoans',
+        // Pago de roles y anticipos a empleados (NOMINA_PAGOS.md, 2026-11-18).
+        'payrollPayments', 'payrollAdvances',
+        // Vacaciones (registro de días, NOMINA_DECIMOS.md).
+        'payrollVacations'
       ];
+    }
+
+    // Nómina (D-N2): la leen solo el administrador y el contador de la empresa.
+    // Ni el super admin ni el admin del canal: sus tokens no llevan companyId,
+    // así que belongsToCompany() ya los deja fuera, y aquí tampoco entran.
+    function canReadPayroll() {
+      return hasRole('admin') || isAccountant();
     }
 
     // Forma de pago: el código tiene que ser de la Tabla 24 del SRI (uno
@@ -494,6 +516,37 @@ service cloud.firestore {
           && get(ajustes).data.get('accountantCanVoidInvoices', false) == true;
     }
 
+    // Una compra cancelada que nunca movió nada (2026-11-26): sin stock, sin
+    // asiento ni reversa, sin pago, retención, anticipos ni comprobantes, y no
+    // es una liquidación nuestra. La anulada tras recibirla tiene voidReason y
+    // su asiento: desde el cliente no se borra (sus asientos quedarían sin
+    // documento); la borra deleteCancelledPurchase junto con sus asientos.
+    // Se miran los valores, no las claves: FacturaEc crea con stockProcessed: false.
+    function purchaseCancelledUntouched() {
+      let d = resource.data;
+      return d.get('status', '') == 'cancelled'
+          && d.get('stockProcessed', false) != true
+          && d.get('isPaid', false) != true
+          && d.get('issuedByCompany', false) != true
+          && d.get('accountingEntryId', '') in ['', null]
+          && d.get('reversalEntryId', '') in ['', null]
+          && d.get('paymentEntryId', '') in ['', null]
+          && d.get('retentionId', '') in ['', null]
+          && d.get('voidReason', '') in ['', null]
+          && d.get('advancesApplied', 0) in [0, null]
+          && d.get('cashVouchersApplied', 0) in [0, null];
+    }
+
+    // El contador elimina compras canceladas que no movieron nada si su
+    // empresa lo permite (2026-11-26): settings/permissions.accountantCanDeletePurchases,
+    // apagado por defecto.
+    function accountantMayDeletePurchases(companyId) {
+      let ajustes = /databases/$(database)/documents/companies/$(companyId)/settings/permissions;
+      return isAccountant()
+          && exists(ajustes)
+          && get(ajustes).data.get('accountantCanDeletePurchases', false) == true;
+    }
+
     // El contador emite notas de crédito si su empresa lo permite (2026-11-04,
     // Jessica Zari en Weconnect Corp.): settings/permissions.accountantCanIssueCreditNotes,
     // apagado por defecto, lo escribe el admin. Solo NC (isCreditNote +
@@ -504,6 +557,20 @@ service cloud.firestore {
       return isAccountant()
           && exists(ajustes)
           && get(ajustes).data.get('accountantCanIssueCreditNotes', false) == true;
+    }
+
+    // El contador emite facturas si su empresa lo permite (2026-11-19):
+    // settings/permissions.accountantCanIssueInvoices, apagado por defecto, lo
+    // escribe el admin. La factura la crea createAndEmitInvoice (Admin SDK),
+    // que mira el mismo campo; aquí cuenta para dar de alta al cliente nuevo
+    // desde la factura («Guardar en Clientes» de Conecta): una persona que es
+    // solo cliente. Editar fichas de clientes sigue sin poder.
+    function accountantMayCreateCustomers(companyId) {
+      let ajustes = /databases/$(database)/documents/companies/$(companyId)/settings/permissions;
+      return isAccountant()
+          && request.resource.data.get('roles', []) == ['customer']
+          && exists(ajustes)
+          && get(ajustes).data.get('accountantCanIssueInvoices', false) == true;
     }
 
     function isNewCreditNote() {
@@ -993,10 +1060,12 @@ service cloud.firestore {
         allow read: if isAuthenticated() && belongsToCompany(companyId);
         // Crear: admin, vendedor y cajero (clientes y proveedores; el cajero
         // da de alta al cliente al cobrar y al proveedor desde «Clientes y
-        // proveedores», 2026-10-08) y el contador (solo proveedores).
+        // proveedores», 2026-10-08) y el contador (proveedores; y clientes si
+        // su empresa le deja emitir facturas, 2026-11-19).
         allow create: if isAuthenticated() && belongsToCompany(companyId)
                       && hasNoPayrollData()
-                      && (canWrite() || accountantCreatesSupplier());
+                      && (canWrite() || accountantCreatesSupplier()
+                          || accountantMayCreateCustomers(companyId));
         // Editar: admin y vendedor, y el contador sus proveedores. El cajero
         // no edita fichas que ya existen (2026-10-08): ninguna pantalla suya
         // las actualiza; antes canWrite() se lo dejaba con el SDK.
@@ -1382,8 +1451,12 @@ service cloud.firestore {
                           || purchaseSettlementFixOk()
                           || purchaseRetentionLinkOk(companyId)
                           || purchaseSustentoFixOk());
-        allow delete: if isAuthenticated() && belongsToCompany(companyId) && isAdmin()
-                      && resource.data.status == 'draft';
+        // Borrador: el admin. Cancelada que no movió nada (2026-11-26): el
+        // admin, o el contador si su empresa lo permite.
+        allow delete: if isAuthenticated() && belongsToCompany(companyId)
+                      && ((isAdmin() && resource.data.status == 'draft')
+                          || (purchaseCancelledUntouched()
+                              && (isAdmin() || accountantMayDeletePurchases(companyId))));
       }
 
       // ─── Team Management ──────────────────────────────────────────────────────
@@ -1692,6 +1765,56 @@ service cloud.firestore {
         allow delete:         if false;
       }
 
+      // ─── Nómina (PLAN_NOMINA.md §5.1 y §6.2, E2) ──────────────────────────
+      // Sueldos y roles de pago: los leen el admin y el contador; nadie los
+      // escribe desde el cliente. Todo pasa por las callables de
+      // functions/src/payroll/ (requirePayrollRole), que calculan, congelan y
+      // contabilizan en una transacción. Colecciones planas, en hasOwnRules().
+      match /payrollEmployees/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId) && canReadPayroll();
+        allow write: if false;
+      }
+      match /payrollGroups/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId) && canReadPayroll();
+        allow write: if false;
+      }
+      match /payrollNovelties/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId) && canReadPayroll();
+        allow write: if false;
+      }
+      match /payrollPeriods/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId) && canReadPayroll();
+        allow write: if false;
+      }
+      match /payrollRuns/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId) && canReadPayroll();
+        allow write: if false;
+      }
+      match /payslips/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId) && canReadPayroll();
+        allow write: if false;
+      }
+      match /payrollBonusRuns/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId) && canReadPayroll();
+        allow write: if false;
+      }
+      match /payrollLoans/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId) && canReadPayroll();
+        allow write: if false;
+      }
+      match /payrollPayments/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId) && canReadPayroll();
+        allow write: if false;
+      }
+      match /payrollAdvances/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId) && canReadPayroll();
+        allow write: if false;
+      }
+      match /payrollVacations/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId) && canReadPayroll();
+        allow write: if false;
+      }
+
       // ─── Monthly usage counters ───────────────────────────────────────────
       // Written exclusively by Cloud Functions via Admin SDK.
       // Company admin and users can read their own usage for the dashboard/subscription page.
@@ -1805,6 +1928,15 @@ service cloud.firestore {
       allow read: if isAuthenticated()
                   && (isSuperAdmin() || (isChannelAdmin() && channelId == callerChannel()));
       allow write: if isSuperAdmin();
+    }
+
+    // ─── Parámetros legales de nómina (PLAN_NOMINA.md §4.3) ─────────────────
+    // Nacionales y versionados por año ({año}_v{n}): SBU, IESS, fondos,
+    // décimos, recargos. Los lee cualquier usuario con sesión (no son datos de
+    // nadie); los publica un script de plataforma, nunca el navegador.
+    match /payrollParameters/{paramsId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
     }
 
     // ─── Platform modules catalog ─────────────────────────────────────────

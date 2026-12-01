@@ -289,9 +289,15 @@ export const MODULES_SEED: ModuleSeed[] = [
     description: 'Herramienta de conciliación bancaria automática.', dependencies: ['accounting_banking'], order: 452, state: true,
   },
   {
-    code: 'accounting_advances', name: 'Anticipos',
+    code: 'accounting_advances', name: 'Anticipos de clientes',
     url: '/accounting/advances', icon: '', isTitle: false, parent_id: 'accounting_banking', showInMenu: true,
     description: 'Anticipos de clientes (solo consulta: se gestionan desde Conecta).', dependencies: ['accounting_banking'], order: 453, state: true,
+  },
+  {
+    // 2026-11-13: misma página, filtrada por partyType 'supplier'.
+    code: 'accounting_supplier_advances', name: 'Anticipos a proveedores',
+    url: '/accounting/supplier-advances', icon: '', isTitle: false, parent_id: 'accounting_banking', showInMenu: true,
+    description: 'Anticipos a proveedores (solo consulta: se registran y cruzan con compras desde Conecta).', dependencies: ['accounting_banking'], order: 453.5, state: true,
   },
   {
     code: 'accounting_petty_cash', name: 'Caja Chica',
@@ -343,6 +349,17 @@ export const MODULES_SEED: ModuleSeed[] = [
     description: 'Registro de auditoría de cambios en documentos contables.',
     url: '/accounting/audit-log', icon: 'cil-history', isTitle: false, parent_id: null, showInMenu: true,
     dependencies: ['accounting'], order: 51, state: true,
+  },
+
+  // ═══════════════════════════════════════════════════════
+  //  NÓMINA (PLAN_NOMINA.md §6.4, paquete pkg_hr)
+  // ═══════════════════════════════════════════════════════
+  // showInMenu: true desde E5 (features/payroll). Conecta arma su propio menú.
+  {
+    code: 'payroll', name: 'Nómina',
+    description: 'Empleados, nóminas del mes, roles de pago y parámetros legales. Solo administrador y contador.',
+    url: '/payroll/runs', icon: 'cil-people', isTitle: false, parent_id: null, showInMenu: true,
+    dependencies: ['accounting'], order: 55, state: true,
   },
 
   // ═══════════════════════════════════════════════════════

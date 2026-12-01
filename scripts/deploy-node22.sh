@@ -61,3 +61,29 @@ firebase deploy --project accounting-system-a5c9f --only functions:voidReceivedP
 # Tanda 13-liquidacion-compra (2) — agregada el 2026-11-05: liquidación de compra
 # (codDoc 03). La callable numera y crea la compra; el trigger hace XML, firma y SRI.
 firebase deploy --project accounting-system-a5c9f --only functions:issuePurchaseSettlement,functions:onPurchaseSettlementEmit 2>&1 | tee deploy-node22-13-liquidacion-compra.log
+
+# Tanda 14-nomina (8) — agregada el 2026-11-10: nómina y roles de pago (PLAN_NOMINA.md E3).
+# Callables con transacción; solo admin y contador (requirePayrollRole). Van DESPUÉS de las
+# reglas de nómina y de seed-payroll-module / grant-payroll-permissions.
+firebase deploy --project accounting-system-a5c9f --only functions:upsertPayrollEmployee,functions:savePayrollNovelties,functions:createPayrollRun,functions:recalculatePayrollRun,functions:approvePayrollRun,functions:reversePayrollRun,functions:getPayslipPdf,functions:sendPayslipEmails 2>&1 | tee deploy-node22-14-nomina.log
+
+# Tanda 15-nomina-pagos (9) — agregada el 2026-11-18: pago de roles, anticipos a empleados y
+# cuentas de nómina (docs/NOMINA_PAGOS.md). Van DESPUÉS de las reglas (payrollPayments,
+# payrollAdvances) y JUNTO con la tanda 14 otra vez: approvePayrollRun, reversePayrollRun y
+# savePayrollNovelties cambiaron.
+firebase deploy --project accounting-system-a5c9f --only functions:payPayrollRun,functions:voidPayrollPayment,functions:registerPayrollAdvance,functions:voidPayrollAdvance,functions:getPayrollAccounts,functions:savePayrollAccounts,functions:approvePayrollRun,functions:reversePayrollRun,functions:savePayrollNovelties 2>&1 | tee deploy-node22-15-nomina-pagos.log
+
+# Tanda 16-nomina-grupos (5 + 3) — agregada el 2026-11-18: grupos de colaboradores y préstamos
+# (docs/NOMINA_GRUPOS_PRESTAMOS.md). Las reglas no cambian (payrollGroups y payrollLoans ya
+# estaban). Se redespliegan las del cálculo porque ahora el préstamo empieza en startPeriod.
+firebase deploy --project accounting-system-a5c9f --only functions:upsertPayrollGroup,functions:deletePayrollGroup,functions:createPayrollLoan,functions:updatePayrollLoan,functions:cancelPayrollLoan,functions:createPayrollRun,functions:recalculatePayrollRun,functions:approvePayrollRun 2>&1 | tee deploy-node22-16-nomina-grupos.log
+
+# Tanda 17-nomina-decimos (7 + 1) — agregada el 2026-11-18: pago de décimos acumulados y registro de
+# vacaciones (docs/NOMINA_DECIMOS.md). Antes, las reglas (payrollVacations). reversePayrollRun
+# cambió (no se reversa un mes con décimo pagado); createPayrollLoan, por el tope del anticipo a largo plazo.
+firebase deploy --project accounting-system-a5c9f --only functions:createPayrollBonusRun,functions:recalculatePayrollBonusRun,functions:payPayrollBonusRun,functions:voidPayrollBonusRun,functions:getPayrollVacationBalance,functions:registerPayrollVacation,functions:voidPayrollVacation,functions:reversePayrollRun,functions:createPayrollLoan 2>&1 | tee deploy-node22-17-nomina-decimos.log
+
+# Tanda 18-nomina-colaborador (6) — agregada el 2026-11-18: ficha del colaborador y aporte IESS asumido
+# (docs/NOMINA_COLABORADOR.md). Sin reglas nuevas. Cambian el alta del empleado, el cálculo y la clave
+# de cuentas assumedIessExpense.
+firebase deploy --project accounting-system-a5c9f --only functions:upsertPayrollEmployee,functions:createPayrollRun,functions:recalculatePayrollRun,functions:approvePayrollRun,functions:savePayrollAccounts,functions:getPayrollAccounts,functions:savePayrollRegion,functions:payPayrollBonusRun,functions:createPayrollBonusRun,functions:recalculatePayrollBonusRun 2>&1 | tee deploy-node22-18-nomina-colaborador.log
