@@ -36,6 +36,11 @@ export class PayrollPaymentsService {
     return this.watch(query(this.col('payrollPayments'), where('runId', '==', runId)), toPayment);
   }
 
+  /** Los últimos pagos de roles (más recientes primero). */
+  recentPayments(n = 100): Observable<PayrollPayment[]> {
+    return this.watch(query(this.col('payrollPayments'), orderBy('createdAt', 'desc'), limit(n)), toPayment);
+  }
+
   /** Los anticipos que se descuentan en un mes ('AAAA-MM'). */
   advances(period: string): Observable<PayrollAdvance[]> {
     return this.watch(query(this.col('payrollAdvances'), where('period', '==', period)), toAdvance);
@@ -54,7 +59,10 @@ export class PayrollPaymentsService {
   }
 
   /** `source` sale de moneySourcePayload. */
-  payRun(input: { runId: string; payslipIds: string[]; date: string; source: Record<string, unknown>; reference?: string; notes?: string }) {
+  payRun(input: {
+    runId: string; payslipIds: string[]; date: string; source: Record<string, unknown>; reference?: string; notes?: string;
+    paymentForm?: 'cash' | 'transfer' | 'cheque'; destinationAccount?: string;
+  }) {
     const { source, ...rest } = input;
     return this.call<{ paymentId: string; number: string; entryId: string; totalCents: number }>(
       'payPayrollRun', { ...rest, ...source });
@@ -102,6 +110,8 @@ function toPayment(id: string, d: Record<string, any>): PayrollPayment {
       amountCents: num(l?.amountCents), netPayableAccount: str(l?.netPayableAccount),
     })),
     totalCents: num(d['totalCents']), entryId: str(d['entryId']), voidReason: str(d['voidReason']),
+    paymentForm: ['cash', 'transfer', 'cheque'].includes(d['paymentForm']) ? d['paymentForm'] : 'other',
+    destinationAccount: str(d['destinationAccount']), createdAt: d['createdAt']?.toDate ? d['createdAt'].toDate() : null,
   };
 }
 

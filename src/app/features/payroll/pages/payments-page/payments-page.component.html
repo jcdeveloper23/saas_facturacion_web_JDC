@@ -1,0 +1,79 @@
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">Pago de roles</h4>
+    <small class="text-secondary">El pago del neto de los roles aprobados</small>
+  </div>
+  <button cButton color="primary" size="sm" (click)="showNew.set(true)">+ Nuevo</button>
+</div>
+
+<app-payroll-tabs />
+
+<c-card>
+  @if (loading()) {
+    <c-card-body class="text-center py-5"><c-spinner color="primary"></c-spinner></c-card-body>
+  } @else if (error()) {
+    <c-card-body><c-alert color="warning" class="mb-0">{{ error() }}</c-alert></c-card-body>
+  } @else if (rows().length === 0) {
+    <c-card-body class="text-center text-secondary py-5">Todavía no hay pagos de roles. Pulsa «Nuevo».</c-card-body>
+  } @else {
+    <div class="table-responsive">
+      <table class="table table-hover mb-0 align-middle small">
+        <thead>
+          <tr><th>Número</th><th>Fecha</th><th>Rol</th><th>Forma</th><th class="text-end">Total</th><th>Estado</th><th></th></tr>
+        </thead>
+        <tbody>
+          @for (p of rows(); track p.id) {
+            <tr>
+              <td class="font-monospace">{{ p.number }}</td>
+              <td>{{ day(p.date) }}</td>
+              <td>{{ period(p.period) }}</td>
+              <td>{{ FORMS[p.paymentForm] }}<br /><small class="text-secondary">{{ p.sourceLabel }}</small></td>
+              <td class="text-end font-monospace">{{ money(p.totalCents) }}</td>
+              <td>
+                <c-badge [color]="STATUS[p.status].color">{{ STATUS[p.status].label }}</c-badge>
+                @if (p.voidReason) { <br /><small class="text-secondary">{{ p.voidReason }}</small> }
+              </td>
+              <td class="text-end text-nowrap">
+                <button cButton color="secondary" variant="ghost" size="sm" (click)="toggleView(p.id)">{{ viewing() === p.id ? 'Ocultar' : 'Ver' }}</button>
+                <button cButton color="danger" variant="ghost" size="sm" (click)="voiding.set(p)" [disabled]="p.status === 'voided'"
+                        [title]="p.status === 'voided' ? 'Ya está anulado.' : ''">Anular</button>
+              </td>
+            </tr>
+            @if (viewing() === p.id) {
+              <tr class="table-light">
+                <td colspan="7">
+                  <div class="d-flex flex-wrap gap-3 mb-2">
+                    <span>Valor en texto: <strong>{{ words(p.totalCents) }}</strong></span>
+                    @if (p.reference) { <span>{{ p.paymentForm === 'transfer' ? 'Comprobante' : 'Referencia' }}: {{ p.reference }}</span> }
+                    @if (p.chequeNumber) { <span>Cheque: {{ p.chequeNumber }}</span> }
+                    @if (p.destinationAccount) { <span>Cuenta destino: {{ p.destinationAccount }}</span> }
+                    @if (p.notes) { <span>Observación: {{ p.notes }}</span> }
+                  </div>
+                  <table class="table table-sm mb-0 bg-transparent">
+                    <thead><tr><th>Colaborador</th><th class="text-end">Valor</th></tr></thead>
+                    <tbody>
+                      @for (l of p.lines; track l.payslipId) {
+                        <tr><td>{{ l.name }}</td><td class="text-end font-monospace">{{ money(l.amountCents) }}</td></tr>
+                      }
+                    </tbody>
+                  </table>
+                </td>
+              </tr>
+            }
+          }
+        </tbody>
+      </table>
+    </div>
+    @if (rows().length >= limit) { <c-card-footer class="small text-secondary">Se muestran los últimos {{ limit }} pagos.</c-card-footer> }
+  }
+</c-card>
+
+@if (showNew()) {
+  <app-payroll-new-payment-modal (closed)="showNew.set(false)" />
+}
+
+@if (voiding(); as p) {
+  <app-payroll-void-reason-modal [title]="'Anular el pago ' + p.number" [busy]="busy()"
+    text="Se crea la reversa del asiento del pago y los roles vuelven a quedar por pagar."
+    (confirmed)="confirmVoid(p, $event)" (cancelled)="voiding.set(null)" />
+}

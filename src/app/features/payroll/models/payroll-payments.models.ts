@@ -33,6 +33,10 @@ export interface PayrollPayment {
   notes: string;
   lines: PayrollPaymentLine[];
   totalCents: number;
+  /** Forma de pago del sistema actual (NOMINA_ROL_PAGO.md §4); 'other' en los antiguos. */
+  paymentForm: PaymentForm;
+  destinationAccount: string;
+  createdAt: Date | null;
   entryId: string;
   voidReason: string;
 }
@@ -90,6 +94,11 @@ export function moneySourcePayload(f: MoneySourceForm): { ok: true; value: Recor
 
 /** El código de la Tabla 24 que sirve para cheques y transferencias. */
 export const CHEQUE_METHOD_CODE = '20';
+
+export type PaymentForm = 'cash' | 'transfer' | 'cheque' | 'other';
+export const PAYMENT_FORM_LABELS: Record<PaymentForm, string> = {
+  cash: 'Efectivo', transfer: 'Transferencia bancaria', cheque: 'Cheque', other: 'Otra',
+};
 
 export const PAYMENT_STATUS: Record<PaymentStatus, { label: string; color: string }> = {
   unpaid: { label: 'Por pagar', color: 'warning' },

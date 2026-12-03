@@ -52,6 +52,10 @@ export const PAYROLL_ROUTES: Routes = [
     loadComponent: () => import('./pages/loans-page/loans-page.component').then(m => m.LoansPageComponent),
   },
   {
+    path: 'payments', ...guards, data: data('Pago de roles'),
+    loadComponent: () => import('./pages/payments-page/payments-page.component').then(m => m.PaymentsPageComponent),
+  },
+  {
     path: 'advances', ...guards, data: data('Anticipos a empleados'),
     loadComponent: () => import('./pages/advances-page/advances-page.component').then(m => m.AdvancesPageComponent),
   },

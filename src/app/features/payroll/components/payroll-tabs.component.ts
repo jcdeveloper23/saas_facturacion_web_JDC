@@ -4,7 +4,7 @@ import { AlertModule } from '@coreui/angular';
 
 import { INCOME_TAX_NOTICE } from '../models/payroll.models';
 
-/** Pestañas de Nómina (Nóminas, Empleados, Grupos, Anticipos, Préstamos, Décimos, Vacaciones, Cuentas, Reportes, Parámetros) y el aviso fijo del IR (§4.4, regla 9). */
+/** Pestañas de Nómina (Nóminas, Pago de roles, Empleados, Grupos, Anticipos, Préstamos, Décimos, Vacaciones, Cuentas, Reportes, Parámetros) y el aviso fijo del IR (§4.4, regla 9). */
 @Component({
   selector: 'app-payroll-tabs',
   standalone: true,
@@ -12,6 +12,7 @@ import { INCOME_TAX_NOTICE } from '../models/payroll.models';
   template: `
     <ul class="nav nav-tabs mb-3">
       <li class="nav-item"><a class="nav-link" routerLink="/payroll/runs" routerLinkActive="active">Nóminas</a></li>
+      <li class="nav-item"><a class="nav-link" routerLink="/payroll/payments" routerLinkActive="active">Pago de roles</a></li>
       <li class="nav-item"><a class="nav-link" routerLink="/payroll/employees" routerLinkActive="active">Empleados</a></li>
       <li class="nav-item"><a class="nav-link" routerLink="/payroll/groups" routerLinkActive="active">Grupos</a></li>
       <li class="nav-item"><a class="nav-link" routerLink="/payroll/advances" routerLinkActive="active">Anticipos</a></li>

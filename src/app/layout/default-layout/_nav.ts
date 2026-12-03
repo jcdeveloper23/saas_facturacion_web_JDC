@@ -200,6 +200,7 @@ export const navItems: INavData[] = [
     attributes: { module: 'payroll', permission: 'payroll.view' },
     children: [
       { name: 'Nóminas', url: '/payroll/runs', icon: 'nav-icon-bullet' },
+      { name: 'Pago de roles', url: '/payroll/payments', icon: 'nav-icon-bullet' },
       { name: 'Empleados', url: '/payroll/employees', icon: 'nav-icon-bullet' },
       { name: 'Grupos', url: '/payroll/groups', icon: 'nav-icon-bullet' },
       { name: 'Anticipos', url: '/payroll/advances', icon: 'nav-icon-bullet' },

@@ -83,7 +83,7 @@
   }
 
   @if (showPay()) {
-    <app-payroll-pay-run-modal [run]="r" [payslips]="slips()" (closed)="showPay.set(false)" />
+    <app-payroll-new-payment-modal [initialRunId]="r.id" (closed)="showPay.set(false)" />
   }
 
   @if (showNovelties()) {

@@ -8,7 +8,7 @@ import { AlertModule, BadgeModule, ButtonModule, CardModule, FormModule, ModalMo
 import { NotificationService } from '../../../../core/services/notification.service';
 import { PayrollTabsComponent } from '../../components/payroll-tabs.component';
 import { NoveltiesModalComponent } from '../../components/novelties-modal.component';
-import { PayRunModalComponent } from '../../components/pay-run-modal.component';
+import { NewPaymentModalComponent } from '../../components/payment/new-payment-modal.component';
 import { RunPaymentsCardComponent } from '../../components/run-payments-card.component';
 import { RolHeaderComponent, RolHeaderValue } from '../../components/rol/rol-header.component';
 import { RolTableComponent } from '../../components/rol/rol-table.component';
@@ -33,7 +33,7 @@ import { RunActions } from './run-actions';
   standalone: true,
   templateUrl: './run-detail-page.component.html',
   imports: [CommonModule, FormsModule, RouterLink, AlertModule, BadgeModule, ButtonModule, CardModule, FormModule,
-    ModalModule, SpinnerModule, PayrollTabsComponent, NoveltiesModalComponent, PayRunModalComponent,
+    ModalModule, SpinnerModule, PayrollTabsComponent, NoveltiesModalComponent, NewPaymentModalComponent,
     RunPaymentsCardComponent, RolHeaderComponent, RolTableComponent, RolDetailPanelComponent],
 })
 export class RunDetailPageComponent extends RunActions implements OnInit, OnDestroy {
