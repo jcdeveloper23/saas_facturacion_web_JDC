@@ -63,7 +63,7 @@ export const sendPayslipEmails = onCall({ timeoutSeconds: 300 }, async (request)
       continue;
     }
     try {
-      const pdf = await buildPayslipPdf(slip, header, logo);
+      const pdf = await buildPayslipPdf(slip, header, logo, { date: runSnap.get('entryDate') ?? null });
       const mes = periodName(String(slip.period));
       await transporter.sendMail({
         ...sender,

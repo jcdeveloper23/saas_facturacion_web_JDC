@@ -201,6 +201,7 @@ export const savePayrollNovelties = onCall(async (request) => {
         period: p.period, employeeId: n.employeeId, type: n.type,
         ...(n.qty !== null ? { qty: n.qty } : {}), ...(n.amountCents !== null ? { amountCents: n.amountCents } : {}),
         accountCode: n.accountCode, note: n.note, createdAt: now, createdBy: uid,
+        ...(n.grossCents !== undefined ? { grossCents: n.grossCents, discountCents: n.discountCents ?? 0 } : {}),
       });
     }
     delSnaps.forEach((s, i) => { if (s.exists) tx.delete(delRefs[i]); });

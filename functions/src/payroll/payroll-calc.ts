@@ -114,7 +114,7 @@ export function calculatePayslip(input: {
     const qty = n.filter(x => x.type === c).reduce((s, x) => s + (x.qty ?? 0), 0);
     if (qty > 0) earnings.push(line(c, roundCents(qty * hour * factor[c]!), { qty }));
   }
-  for (const c of ['commission', 'bonusTaxable'] as const) {
+  for (const c of ['commission', 'bonusTaxable', 'otherIncome'] as const) {
     const v = n.filter(x => x.type === c).reduce((s, x) => s + (x.amountCents ?? 0), 0);
     if (v > 0) earnings.push(line(c, v));
   }
@@ -182,6 +182,17 @@ export function calculatePayslip(input: {
   if (advances > 0) deductions.push(line('advance', advances));
   for (const x of n.filter(y => y.type === 'otherDeduction' && (y.amountCents ?? 0) > 0)) {
     deductions.push(line('otherDeduction', x.amountCents!, { accountCode: x.accountCode }));
+  }
+  const fines = n.filter(x => x.type === 'fine').reduce((s, x) => s + (x.amountCents ?? 0), 0);
+  if (fines > 0) deductions.push(line('fine', fines));
+  // Impuesto a la renta: por ahora lo escribe el contador en el rol (E6 lo calculará).
+  const ir = n.filter(x => x.type === 'incomeTax');
+  const irCents = ir.reduce((s, x) => s + (x.amountCents ?? 0), 0);
+  if (irCents > 0) {
+    deductions.push(line('incomeTax', irCents, {
+      grossCents: ir.reduce((s, x) => s + (x.grossCents ?? x.amountCents ?? 0), 0),
+      discountCents: ir.reduce((s, x) => s + (x.discountCents ?? 0), 0),
+    }));
   }
   const loanBalances: { loanId: string; balanceCents: number }[] = [];
   for (const l of loans) {

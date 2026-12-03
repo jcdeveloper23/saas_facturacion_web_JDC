@@ -15,6 +15,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import { closedPeriodReversalError } from '../accounting/utils/closed-period';
+import { parseYmd } from './payroll-dates';
 import { invertLines, sumSide } from '../accounting/advances/advance-logic';
 import { buildPayrollEntryLines, PayrollEntryError } from './payroll-entry';
 import { fail, readCompanyId, readId, requirePayrollModule, requirePayrollRole } from './payroll-auth';
@@ -27,6 +28,18 @@ import {
 type Db = admin.firestore.Firestore;
 type Tx = admin.firestore.Transaction;
 const ENTRY_TYPE = 'automatic';
+
+/**
+ * La «Fecha» del rol (NOMINA_ROL_PAGO.md): la del asiento al aprobar. Un día del
+ * mes de la nómina; vacía = el último día del mes.
+ */
+function readEntryDate(raw: unknown, period: string): string | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const s = String(raw).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !parseYmd(s)) throw new HttpsError('invalid-argument', 'La fecha va como AAAA-MM-DD.');
+  if (s.slice(0, 7) !== period) fail('La fecha del rol tiene que ser un día del mes de la nómina.');
+  return s;
+}
 
 /** Ecuador UTC-5: mediodía local, para que la fecha no cambie de día. */
 const ecuadorNoon = (iso: string) => new Date(`${iso}T17:00:00Z`);
@@ -77,6 +90,7 @@ export const createPayrollRun = onCall(async (request) => {
   if (!p) throw new HttpsError('invalid-argument', 'El mes tiene que ser AAAA-MM.');
   const future = futurePeriodProblem(p.period, new Date());
   if (future) fail(future);
+  const entryDate = readEntryDate(data.date, p.period);
 
   const computed = await computeRun(db, companyId, p.year, p.month);
   const base = `companies/${companyId}`;
@@ -97,7 +111,7 @@ export const createPayrollRun = onCall(async (request) => {
     tx.set(periodRef, { status: 'draft', activeRunId: id, lastRunId: id, lastVersion: v, updatedAt: now }, { merge: true });
     tx.set(db.doc(`${base}/payrollRuns/${id}`), stripUndefined({
       period: p.period, version: v, status: 'draft', ...runFields(computed),
-      supersedesRunId: v > 1 ? prev : null,
+      supersedesRunId: v > 1 ? prev : null, entryDate,
       accountingEntryId: null, reversalEntryId: null,
       calculatedAt: now, createdAt: now, createdBy: uid, updatedAt: now,
     }));
@@ -121,6 +135,7 @@ export const recalculatePayrollRun = onCall(async (request) => {
   if (!snap.exists) throw new HttpsError('not-found', 'La nómina no existe.');
   if (snap.get('status') !== 'draft') fail('Solo se recalcula una nómina en borrador.');
   const p = parsePeriod(snap.get('period'))!;
+  const entryDate = data.date === undefined ? undefined : readEntryDate(data.date, p.period);
   const computed = await computeRun(db, companyId, p.year, p.month);
   const companyRef = db.doc(`companies/${companyId}`);
   await db.runTransaction(async (tx) => {
@@ -129,7 +144,8 @@ export const recalculatePayrollRun = onCall(async (request) => {
     if (inputsSeqOf(company.data()) !== computed.inputsSeq) fail(CHANGED_WHILE_CALCULATING);
     const writeSlips = await writeDraftPayslips(tx, db, companyId, id, p.period, computed);
     const now = admin.firestore.Timestamp.now();
-    tx.update(runRef, stripUndefined({ ...runFields(computed), calculatedAt: now, updatedAt: now }));
+    tx.update(runRef, stripUndefined({ ...runFields(computed), ...(entryDate !== undefined ? { entryDate } : {}),
+      calculatedAt: now, updatedAt: now }));
     writeSlips();
   });
   return { runId: id, totals: runFields(computed).totals, blockingErrors: computed.blockingErrors };
@@ -190,7 +206,7 @@ export const approvePayrollRun = onCall(async (request) => {
   const periodRef = db.doc(`${base}/payrollPeriods/${p.period}`);
   const journalCounter = db.doc(`${base}/counters/journal_entries`);
   const entryRef = db.collection(`${base}/journal_entries`).doc();
-  const date = ecuadorNoon(lastDayOfPeriod(p.year, p.month));
+  const date = ecuadorNoon(pre.get('entryDate') || lastDayOfPeriod(p.year, p.month));
   const loanIds = [...new Set(computed.payslips.flatMap((x) => x.result.loanBalances.map((b) => b.loanId)))];
   // Roles del borrador que ya no corresponden (el empleado salió de la nómina).
   const keep = new Set(computed.payslips.map((x) => payslipId(id, x.result.employeeId)));

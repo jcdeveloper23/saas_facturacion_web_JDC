@@ -273,8 +273,9 @@ export function toEmployeeInput(
 // ─── Novedades ───────────────────────────────────────────────────────────────
 
 const NOVELTY_TYPES: NoveltyType[] = ['overtime50', 'overtime100', 'weekend', 'nightShift',
-  'commission', 'bonusTaxable', 'bonusNonTaxable', 'advance', 'otherDeduction', 'unpaidLeave'];
-const BY_AMOUNT: NoveltyType[] = ['commission', 'bonusTaxable', 'bonusNonTaxable', 'advance', 'otherDeduction'];
+  'commission', 'bonusTaxable', 'bonusNonTaxable', 'advance', 'otherDeduction', 'unpaidLeave', 'otherIncome', 'fine', 'incomeTax'];
+const BY_AMOUNT: NoveltyType[] = ['commission', 'bonusTaxable', 'bonusNonTaxable', 'advance', 'otherDeduction',
+  'otherIncome', 'fine', 'incomeTax'];
 
 export interface NoveltyWrite {
   employeeId: string;
@@ -283,6 +284,8 @@ export interface NoveltyWrite {
   amountCents: number | null;
   accountCode: string;
   note: string;
+  grossCents?: number;
+  discountCents?: number;
 }
 
 export function validateNovelty(n: any): Ok<NoveltyWrite> {
@@ -297,6 +300,14 @@ export function validateNovelty(n: any): Ok<NoveltyWrite> {
     if (!Number.isInteger(c) || c <= 0 || c > 100_000_000) return { ok: false, error: 'El valor de la novedad tiene que ser mayor que cero.' };
     // Otra deducción sin cuenta: cae a otherDeductions de la empresa; si tampoco
     // hay, el asiento lo rechaza al aprobar (PayrollEntryError).
+    if (type === 'incomeTax' && (n.grossCents !== undefined || n.discountCents !== undefined)) {
+      const g = n.grossCents ?? c;
+      const d = n.discountCents ?? 0;
+      if (!Number.isInteger(g) || !Number.isInteger(d) || g < 0 || d < 0 || g - d !== c) {
+        return { ok: false, error: 'El impuesto a la renta tiene que ser el bruto menos el descuento por discapacidad.' };
+      }
+      return { ok: true, value: { employeeId, type, qty: null, amountCents: c, accountCode, note, grossCents: g, discountCents: d } };
+    }
     return { ok: true, value: { employeeId, type, qty: null, amountCents: c, accountCode, note } };
   }
   const q = n?.qty;

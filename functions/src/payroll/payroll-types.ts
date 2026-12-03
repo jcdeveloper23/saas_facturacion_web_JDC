@@ -64,7 +64,9 @@ export interface PayrollEmployeeInput {
 export type NoveltyType =
   | 'overtime50' | 'overtime100' | 'weekend' | 'nightShift'
   | 'commission' | 'bonusTaxable' | 'bonusNonTaxable'
-  | 'advance' | 'otherDeduction' | 'unpaidLeave';
+  | 'advance' | 'otherDeduction' | 'unpaidLeave'
+  // Rol Pago como el sistema actual (NOMINA_ROL_PAGO.md, 2026-12-03)
+  | 'otherIncome' | 'fine' | 'incomeTax';
 
 export interface PayrollNoveltyInput {
   employeeId: string;
@@ -74,6 +76,9 @@ export interface PayrollNoveltyInput {
   amountCents?: number;
   /** Cuenta de la otra deducción (§4.4, regla 7). */
   accountCode?: string;
+  /** Impuesto a la renta: el bruto y el descuento por discapacidad (amountCents = bruto − descuento). */
+  grossCents?: number;
+  discountCents?: number;
 }
 
 /** Un anticipo a largo plazo o préstamo con cuotas (D-N12). */
@@ -91,10 +96,10 @@ export interface PayrollLoanInput {
 export type Concept =
   // ingresos
   | 'salary' | 'overtime50' | 'overtime100' | 'weekend' | 'nightShift'
-  | 'commission' | 'bonusTaxable' | 'bonusNonTaxable'
+  | 'commission' | 'bonusTaxable' | 'bonusNonTaxable' | 'otherIncome'
   | 'thirteenthMonthly' | 'fourteenthMonthly' | 'reserveFundMonthly'
   // descuentos
-  | 'iessPersonal' | 'advance' | 'otherDeduction' | 'loan'
+  | 'iessPersonal' | 'advance' | 'otherDeduction' | 'loan' | 'fine' | 'incomeTax'
   // costo del empleador
   | 'iessEmployer' | 'iece' | 'secap'
   // la empresa asume el aporte personal (punto 4, NOMINA_COLABORADOR.md)
@@ -112,6 +117,9 @@ export interface PayslipLine {
   /** Préstamo al que descuenta, y su tipo (decide la cuenta, D-N10). */
   loanId?: string;
   loanType?: PayrollLoanInput['type'];
+  /** Impuesto a la renta: bruto y descuento por discapacidad. */
+  grossCents?: number;
+  discountCents?: number;
 }
 
 export interface PayslipResult {
@@ -143,6 +151,7 @@ export const CONCEPT_LABELS: Record<Concept, string> = {
   commission: 'Comisiones',
   bonusTaxable: 'Bonificación',
   bonusNonTaxable: 'Bonificación no aportable',
+  otherIncome: 'Otros ingresos',
   thirteenthMonthly: 'Pago mensual de la decimotercera remuneración',
   fourteenthMonthly: 'Pago mensual de la decimocuarta remuneración',
   reserveFundMonthly: 'Pago mensual de fondos de reserva',
@@ -150,6 +159,8 @@ export const CONCEPT_LABELS: Record<Concept, string> = {
   advance: 'Anticipo',
   otherDeduction: 'Otra deducción',
   loan: 'Cuota de préstamo',
+  fine: 'Multa',
+  incomeTax: 'Impuesto a la renta (relación de dependencia)',
   iessEmployer: 'Aporte patronal IESS',
   iece: 'IECE',
   secap: 'SECAP',

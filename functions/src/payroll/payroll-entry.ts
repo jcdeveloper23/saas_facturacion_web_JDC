@@ -21,7 +21,7 @@ export type PayrollAccountKey =
   | 'netPayable' | 'advances' | 'iessPersonalPayable' | 'employerCostPayable'
   | 'thirteenthProvision' | 'fourteenthProvision' | 'vacationProvision' | 'reserveFundIessPayable'
   | 'companyLoan' | 'longTermAdvance' | 'iessQuirografario' | 'iessHipotecario' | 'otherDeductions'
-  | 'assumedIessExpense';
+  | 'assumedIessExpense' | 'fines' | 'incomeTaxWithholding';
 
 /**
  * §5.2 y D-N10. Vacías a propósito, con caída a otra cuenta:
@@ -58,12 +58,14 @@ export const DEFAULT_PAYROLL_ACCOUNTS: Record<PayrollAccountKey, string> = {
   iessHipotecario: '',
   otherDeductions: '',
   assumedIessExpense: '',
+  fines: '',
+  incomeTaxWithholding: '2.1.04.003',
 };
 
 /** Clave con caída: si la empresa no configuró la propia, la de respaldo. */
 const FALLBACK: Partial<Record<PayrollAccountKey, PayrollAccountKey>> = {
   commissions: 'otherTaxable', bonuses: 'otherTaxable', nonTaxableIncome: 'otherTaxable',
-  longTermAdvance: 'advances', assumedIessExpense: 'employerCostExpense',
+  longTermAdvance: 'advances', assumedIessExpense: 'employerCostExpense', fines: 'otherDeductions',
 };
 
 const pick = (a: Record<PayrollAccountKey, string>, key: PayrollAccountKey): string =>
@@ -77,7 +79,7 @@ export type AccountsFor = (payslip: PayslipResult & { expenseGroup?: 'admin' | '
 
 const DEBIT: Partial<Record<Concept, PayrollAccountKey>> = {
   overtime50: 'otherTaxable', overtime100: 'otherTaxable', weekend: 'otherTaxable', nightShift: 'otherTaxable',
-  commission: 'commissions', bonusTaxable: 'bonuses', bonusNonTaxable: 'nonTaxableIncome',
+  commission: 'commissions', bonusTaxable: 'bonuses', bonusNonTaxable: 'nonTaxableIncome', otherIncome: 'otherTaxable',
   thirteenthMonthly: 'thirteenthExpense', thirteenthAccrued: 'thirteenthExpense',
   fourteenthMonthly: 'fourteenthExpense', fourteenthAccrued: 'fourteenthExpense',
   reserveFundMonthly: 'reserveFundExpense', reserveFundIess: 'reserveFundExpense',
@@ -87,7 +89,7 @@ const DEBIT: Partial<Record<Concept, PayrollAccountKey>> = {
 };
 
 const CREDIT: Partial<Record<Concept, PayrollAccountKey>> = {
-  iessPersonal: 'iessPersonalPayable', advance: 'advances',
+  iessPersonal: 'iessPersonalPayable', advance: 'advances', fine: 'fines', incomeTax: 'incomeTaxWithholding',
   iessEmployer: 'employerCostPayable', iece: 'employerCostPayable', secap: 'employerCostPayable',
   iessPersonalAssumed: 'iessPersonalPayable',
   thirteenthAccrued: 'thirteenthProvision', fourteenthAccrued: 'fourteenthProvision',
@@ -108,6 +110,8 @@ export const PAYROLL_ACCOUNT_LABELS: Record<PayrollAccountKey, string> = {
   iessQuirografario: 'Préstamo IESS quirografario', iessHipotecario: 'Préstamo IESS hipotecario',
   otherDeductions: 'Otros descuentos',
   assumedIessExpense: 'Gasto aporte personal asumido',
+  fines: 'Multas',
+  incomeTaxWithholding: 'Retención de impuesto a la renta por pagar',
 };
 
 export class PayrollEntryError extends Error {
