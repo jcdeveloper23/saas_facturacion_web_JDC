@@ -181,3 +181,13 @@ describe('futureDateProblem', () => {
     expect(futureDateProblem('2026-11-19', now)).toMatch(/futura/);
   });
 });
+
+describe('forma de pago del sistema actual', () => {
+  const base = { runId: 'r1', payslipIds: ['s1'], date: '2026-12-03', paymentMode: 'bank', bankAccountId: 'b1', paymentMethodCode: '20' };
+  it('guarda la forma y la cuenta destino; desconocida = other', () => {
+    const r = validatePaymentInput({ ...base, paymentForm: 'transfer', destinationAccount: ' 2200112233 ' });
+    expect(r.ok && [r.value.paymentForm, r.value.destinationAccount]).toEqual(['transfer', '2200112233']);
+    const r2 = validatePaymentInput({ ...base, paymentForm: 'bitcoin' });
+    expect(r2.ok && r2.value.paymentForm).toBe('other');
+  });
+});

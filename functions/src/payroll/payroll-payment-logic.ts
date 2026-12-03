@@ -72,7 +72,13 @@ export interface PaymentInput {
   source: MoneySource;
   reference: string;
   notes: string;
+  /** Como el sistema actual (NOMINA_ROL_PAGO.md §4): forma de pago y cuenta destino de la transferencia. */
+  paymentForm: PaymentForm;
+  destinationAccount: string;
 }
+
+export const PAYMENT_FORMS = ['cash', 'transfer', 'cheque', 'other'] as const;
+export type PaymentForm = typeof PAYMENT_FORMS[number];
 
 export function validatePaymentInput(raw: Record<string, any>): Ok<PaymentInput> {
   if (!isId(raw?.runId)) return bad('Falta la nómina.');
@@ -89,7 +95,9 @@ export function validatePaymentInput(raw: Record<string, any>): Ok<PaymentInput>
   return {
     ok: true,
     value: { runId: raw.runId.trim(), payslipIds, date, source: source.value,
-      reference: optText(raw.reference, 120), notes: optText(raw.notes, 500) },
+      reference: optText(raw.reference, 120), notes: optText(raw.notes, 500),
+      paymentForm: (PAYMENT_FORMS as readonly string[]).includes(raw.paymentForm) ? raw.paymentForm : 'other',
+      destinationAccount: optText(raw.destinationAccount, 40) },
   };
 }
 

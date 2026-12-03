@@ -107,6 +107,7 @@ export const payPayrollRun = onCall(async (request) => {
       paymentMode: input.source.mode, bankAccountId: source.bankAccountId, sourceLabel: source.label,
       sourceAccountCode: source.accountCode, paymentMethodCode: source.paymentMethodCode,
       chequeNumber: source.chequeNumber, reference: input.reference, notes: input.notes,
+      paymentForm: input.paymentForm, destinationAccount: input.destinationAccount,
       lines: items, totalCents, entryId: entryRef.id, createdAt: now, createdBy: uid, updatedAt: now,
     });
     items.forEach((it, i) => {

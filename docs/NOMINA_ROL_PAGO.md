@@ -72,3 +72,26 @@ A cobrar), solo lectura.
 **Guardar:** manda los cambios de la tabla como novedades (borrar + agregar) y recalcula; los valores mostrados salen
 del rol recalculado. Con el rol aprobado, la tabla es solo lectura. Aprobar, reversar, pagar, PDF y correo siguen como
 estaban.
+
+## 4. Pago de roles como el sistema actual (2026-12-03)
+
+**Pantalla principal:** la lista de pagos (`payrollPayments`, más recientes primero: número, fecha, rol, forma, total,
+estado) con **«Nuevo»** y, por fila, ver y anular.
+
+**«Nuevo»** (modal):
+- **Rol**: selector de nóminas **aprobadas con saldo** («Rol Octubre 2026 · v1»).
+- **Tabla** de los roles de esa nómina: casilla, Fecha (del rol), Identificación, Nombre, Total a pagar (neto), Saldo
+  (lo que falta); todos marcados por defecto los que tienen saldo. **Total** de lo marcado.
+- **Forma de pago** (`paymentForm`):
+  - **Efectivo** (`cash`): cuenta de caja (cargo a cuenta contable, `paymentMode: 'account'`, `creditAccountCode` = la
+    caja elegida); sin código del SRI.
+  - **Transferencia bancaria** (`transfer`): **Banco origen** (cuenta de `bank_accounts`, `paymentMode: 'bank'`,
+    `paymentMethodCode: '20'`), **Número comprobante** (`reference`) y **Número cuenta destino**
+    (`destinationAccount`; por defecto la del colaborador si se paga a uno solo).
+  - **Cheque** (`cheque`): banco origen + `chequeNumber`, código `20`.
+- **Fecha** del pago (no futura, no antes del mes del rol), **Valor en texto** (el total en letras, «CINCO MIL DIEZ
+  79/100»), **Observación** (`notes`).
+- **Pagar** → `payPayrollRun({companyId, runId, payslipIds, date, …origen, reference, notes, paymentForm,
+  destinationAccount})`. Un asiento por pago (Debe sueldos por pagar / Haber caja o banco).
+
+Servidor: `payPayrollRun` guarda `paymentForm` (`cash|transfer|cheque|other`) y `destinationAccount` en el pago.
