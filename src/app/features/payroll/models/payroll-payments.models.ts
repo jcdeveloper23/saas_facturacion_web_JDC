@@ -121,7 +121,7 @@ export function nextPeriod(period: string): string {
 
 export type PayrollAccountKey =
   | 'salaryAdmin' | 'salarySales' | 'otherTaxable' | 'commissions' | 'bonuses' | 'nonTaxableIncome'
-  | 'thirteenthExpense' | 'fourteenthExpense' | 'reserveFundExpense' | 'vacationExpense' | 'employerCostExpense' | 'assumedIessExpense'
+  | 'thirteenthExpense' | 'fourteenthExpense' | 'reserveFundExpense' | 'vacationExpense' | 'employerCostExpense' | 'assumedIessExpense' | 'fines' | 'incomeTaxWithholding'
   | 'netPayable' | 'advances' | 'iessPersonalPayable' | 'employerCostPayable'
   | 'thirteenthProvision' | 'fourteenthProvision' | 'vacationProvision' | 'reserveFundIessPayable'
   | 'companyLoan' | 'longTermAdvance' | 'iessQuirografario' | 'iessHipotecario' | 'otherDeductions';
@@ -146,6 +146,8 @@ export const PAYROLL_ACCOUNT_LABELS: Record<PayrollAccountKey, string> = {
   vacationExpense: 'Vacaciones (gasto)',
   employerCostExpense: 'Aporte patronal IESS (gasto)',
   assumedIessExpense: 'Gasto aporte personal asumido',
+  fines: 'Multas',
+  incomeTaxWithholding: 'Retención de impuesto a la renta por pagar',
   netPayable: 'Sueldos por pagar (neto a pagar)',
   advances: 'Anticipos a empleados',
   iessPersonalPayable: 'Aporte personal IESS por pagar',
@@ -165,6 +167,7 @@ export const PAYROLL_ACCOUNT_LABELS: Record<PayrollAccountKey, string> = {
 export const PAYROLL_ACCOUNT_FALLBACK: Partial<Record<PayrollAccountKey, PayrollAccountKey>> = {
   commissions: 'otherTaxable', bonuses: 'otherTaxable', nonTaxableIncome: 'otherTaxable',
   longTermAdvance: 'advances', assumedIessExpense: 'employerCostExpense',
+  fines: 'otherDeductions',
 };
 
 export const PAYROLL_ACCOUNT_GROUPS: { title: string; keys: PayrollAccountKey[] }[] = [
@@ -174,10 +177,13 @@ export const PAYROLL_ACCOUNT_GROUPS: { title: string; keys: PayrollAccountKey[] 
       'thirteenthExpense', 'fourteenthExpense', 'reserveFundExpense', 'vacationExpense', 'employerCostExpense',
       'assumedIessExpense'],
   },
-  { title: 'Por pagar', keys: ['netPayable', 'iessPersonalPayable', 'employerCostPayable', 'reserveFundIessPayable'] },
+  {
+    title: 'Por pagar',
+    keys: ['netPayable', 'iessPersonalPayable', 'employerCostPayable', 'reserveFundIessPayable', 'incomeTaxWithholding'],
+  },
   { title: 'Provisiones', keys: ['thirteenthProvision', 'fourteenthProvision', 'vacationProvision'] },
   {
     title: 'Descuentos y préstamos',
-    keys: ['advances', 'longTermAdvance', 'companyLoan', 'iessQuirografario', 'iessHipotecario', 'otherDeductions'],
+    keys: ['advances', 'longTermAdvance', 'companyLoan', 'iessQuirografario', 'iessHipotecario', 'otherDeductions', 'fines'],
   },
 ];

@@ -1,32 +1,30 @@
-@if (loading()) {
-  <div class="text-center py-5"><c-spinner color="primary"></c-spinner></div>
-} @else if (error()) {
-  <c-alert color="warning">{{ error() }}</c-alert>
-} @else if (!run()) {
-  <c-alert color="warning">Esta nómina ya no existe. <a routerLink="/payroll/runs">Volver a Nóminas</a></c-alert>
-} @else {
-  @let r = run()!;
-  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-    <div>
-      <a routerLink="/payroll/runs" class="small">← Nóminas</a>
-      <h4 class="mb-0">Nómina de {{ title(r) }}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+  <div>
+    <a routerLink="/payroll/runs" class="small">← Nóminas</a>
+    <h4 class="mb-0">Rol Pago
+      @if (run(); as r) {
+        <small class="text-secondary">· {{ title(r) }}</small>
         <c-badge [color]="STATUS[r.status].color" class="ms-2 align-middle">{{ STATUS[r.status].label }}</c-badge>
         @if (r.status === 'approved') {
           <c-badge [color]="PAY[r.paymentStatus].color" class="ms-1 align-middle">{{ PAY[r.paymentStatus].label }}</c-badge>
         }
-      </h4>
-    </div>
+      }
+    </h4>
+  </div>
+  @if (run(); as r) {
     <div class="d-flex flex-wrap gap-2">
       @if (r.status === 'draft') {
         <button cButton color="secondary" variant="outline" size="sm" (click)="showNovelties.set(true)">Novedades del mes</button>
-        <button cButton color="secondary" variant="outline" size="sm" (click)="recalc()" [disabled]="busy() !== ''">
-          @if (busy() === 'recalc') { <c-spinner size="sm" class="me-1"></c-spinner> } Recalcular
+        <button cButton color="secondary" variant="outline" size="sm" (click)="discard()" [disabled]="saving() || !hasChanges()">Descartar</button>
+        <button cButton color="primary" size="sm" (click)="save()" [disabled]="saving() || busy() !== ''">
+          @if (saving()) { <c-spinner size="sm" class="me-1"></c-spinner> } Guardar
         </button>
-        <button cButton color="success" size="sm" (click)="openConfirm('approve')" [disabled]="busy() !== '' || r.blockingErrors.length > 0 || r.totals.employees === 0">Aprobar</button>
+        <button cButton color="success" size="sm" (click)="openConfirm('approve')"
+                [disabled]="busy() !== '' || saving() || hasChanges() || r.blockingErrors.length > 0 || r.totals.employees === 0"
+                [title]="hasChanges() ? 'Guarda los cambios antes de aprobar' : ''">Aprobar</button>
       }
       @if (r.status === 'approved') {
         @if (r.accountingEntryId) {
-          <!-- Sin abrir el formulario de edición: el asiento es automático y no se edita a mano. -->
           <a cButton color="secondary" variant="outline" size="sm" routerLink="/accounting/journal-entries"
              title="Búscalo por «Nómina {{ r.period }}»">Ver en Asientos</a>
         }
@@ -36,83 +34,49 @@
                 [title]="r.paidCents > 0 ? reverseBlocked : ''">Reversar</button>
       }
     </div>
-  </div>
+  }
+</div>
 
-  <app-payroll-tabs [showTaxNotice]="true" />
+<app-payroll-tabs [showTaxNotice]="true" />
 
+<app-payroll-rol-header [value]="header()" [groups]="groups()" [years]="years" [busy]="generating()"
+  [dateLocked]="!!run() && run()!.status !== 'draft'" (valueChange)="header.set($event)" (periodChange)="onPeriod($event)"
+  (generate)="generate()" />
+
+@if (loading()) {
+  <div class="text-center py-5"><c-spinner color="primary"></c-spinner></div>
+} @else if (error()) {
+  <c-alert color="warning">{{ error() }}</c-alert>
+} @else if (!run()) {
+  <c-alert color="info">No hay rol para {{ period() }}. Elige la fecha y pulsa «Generar Rol».</c-alert>
+} @else {
+  @let r = run()!;
   @if (r.status === 'reversed') {
-    <c-alert color="danger" class="py-2">Reversada el {{ r.reversedAt | date: 'dd/MM/yyyy' }}. Motivo: {{ r.reversalReason }}</c-alert>
+    <c-alert color="danger" class="py-2">Reversada el {{ r.reversedAt | date: 'dd/MM/yyyy' }}. Motivo: {{ r.reversalReason }}.
+      «Generar Rol» crea la versión siguiente del mes.</c-alert>
   }
   @if (r.status === 'draft') {
     @for (e of r.blockingErrors; track $index) { <c-alert color="danger" class="py-2 small">No se puede aprobar: {{ e }}</c-alert> }
+    @if (dateChanged()) { <c-alert color="warning" class="py-2 small">La fecha cambió: se aplica al guardar.</c-alert> }
   }
   @for (w of r.warnings; track $index) { <c-alert color="warning" class="py-2 small">{{ w }}</c-alert> }
   @if (r.status === 'approved' && r.paidCents > 0) {
     <c-alert color="info" class="py-2 small">Pagado {{ money(r.paidCents) }} de {{ money(r.totals.netCents) }}. {{ reverseBlocked }}</c-alert>
   }
 
-  <c-row class="g-3">
-    <c-col lg="8">
-      <c-card>
-        @if (slipsError()) {
-          <c-card-body><c-alert color="warning" class="mb-0">No se pudieron leer los roles: {{ slipsError() }}</c-alert></c-card-body>
-        } @else if (rows().length === 0) {
-          <c-card-body class="text-center text-secondary py-5">La nómina no tiene roles. ¿Hay empleados activos en el mes?</c-card-body>
-        } @else {
-          <div class="table-responsive">
-            <table class="table table-hover mb-0 align-middle">
-              <thead>
-                <tr><th>Empleado</th><th class="text-end">Días</th><th class="text-end">Ingresos</th>
-                  <th class="text-end">Descuentos</th><th class="text-end">Neto</th>
-                  @if (r.status === 'approved') { <th>Pago</th> }
-                  <th>Correo</th></tr>
-              </thead>
-              <tbody>
-                @for (p of rows(); track p.id) {
-                  <tr role="button" (click)="openSlip(p)">
-                    <td>{{ p.employee.name }}<br /><small class="text-secondary">{{ p.employee.taxId }}</small></td>
-                    <td class="text-end">{{ p.workedDays }}</td>
-                    <td class="text-end font-monospace">{{ money(sum(p.earnings)) }}</td>
-                    <td class="text-end font-monospace text-danger">-{{ money(sum(p.deductions)) }}</td>
-                    <td class="text-end font-monospace fw-semibold">{{ money(p.netCents) }}</td>
-                    @if (r.status === 'approved') {
-                      <td>
-                        <c-badge [color]="PAY[p.paymentStatus].color">{{ PAY[p.paymentStatus].label }}</c-badge>
-                        @if (p.paymentStatus === 'partial') { <br /><small class="text-secondary">Falta {{ money(p.netCents - p.paidCents) }}</small> }
-                      </td>
-                    }
-                    <td>
-                      @if (p.emailError) { <c-badge color="danger">Error</c-badge> }
-                      @else if (p.emailSent) { <c-badge color="success">Enviado</c-badge> }
-                      @else { <c-badge color="light" textColor="dark">Sin enviar</c-badge> }
-                    </td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        }
-      </c-card>
-    </c-col>
-    <c-col lg="4">
-      <c-card>
-        <c-card-header>Resumen · {{ r.totals.employees }} empleado(s)</c-card-header>
-        <c-card-body class="small">
-          <div class="d-flex justify-content-between"><span>Ingresos</span><span class="font-monospace">{{ money(r.totals.grossCents) }}</span></div>
-          <div class="d-flex justify-content-between"><span>Descuentos</span><span class="font-monospace text-danger">-{{ money(r.totals.deductionsCents) }}</span></div>
-          <div class="d-flex justify-content-between"><span>Costo del empleador (IESS)</span><span class="font-monospace">{{ money(r.totals.employerCostsCents) }}</span></div>
-          <div class="d-flex justify-content-between"><span>Provisiones</span><span class="font-monospace">{{ money(r.totals.provisionsCents) }}</span></div>
-          <hr />
-          <div class="d-flex justify-content-between fw-semibold fs-6 text-primary"><span>Neto a pagar</span><span class="font-monospace">{{ money(r.totals.netCents) }}</span></div>
-          @if (r.status === 'approved') {
-            <div class="d-flex justify-content-between"><span>Pagado</span><span class="font-monospace">{{ money(r.paidCents) }}</span></div>
-            <div class="d-flex justify-content-between fw-semibold"><span>Por pagar</span><span class="font-monospace">{{ money(r.totals.netCents - r.paidCents) }}</span></div>
-          }
-          <p class="text-secondary mt-2 mb-0">Los valores los calcula el servidor. El neto se paga con «Pagar roles» (o con un comprobante de egreso, como antes).</p>
-        </c-card-body>
-      </c-card>
-    </c-col>
-  </c-row>
+  @if (slipsError()) {
+    <c-alert color="warning">No se pudieron leer los roles: {{ slipsError() }}</c-alert>
+  } @else if (rows().length === 0) {
+    <c-alert color="secondary">{{ allRows().length ? 'Ningún colaborador del grupo elegido.' : 'La nómina no tiene roles. ¿Hay colaboradores activos en el mes?' }}</c-alert>
+  } @else {
+    <app-payroll-rol-table [rows]="rows()" [edits]="edits" [editable]="r.status === 'draft'"
+      [selectedId]="selectedEmployee()" (select)="selectedId.set($event)" />
+    @if (r.status === 'draft') {
+      <small class="text-secondary d-block mt-1">✎ se escribe en la celda; el resto lo calcula el servidor al guardar. El anticipo viene de Anticipos.
+        El impuesto a la renta es bruto − descuento por discapacidad.</small>
+    }
+    @if (selected(); as s) { <app-payroll-rol-detail-panel [row]="s" [showPayment]="r.status === 'approved'" /> }
+  }
 
   @if (r.status !== 'draft') {
     <app-payroll-run-payments-card [runId]="r.id" />

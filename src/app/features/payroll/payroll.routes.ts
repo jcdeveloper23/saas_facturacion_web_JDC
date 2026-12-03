@@ -19,7 +19,12 @@ export const PAYROLL_ROUTES: Routes = [
     loadComponent: () => import('./pages/runs-page/runs-page.component').then(m => m.RunsPageComponent),
   },
   {
-    path: 'runs/:runId', ...guards, data: data('Nómina'),
+    path: 'runs/:runId', ...guards, data: data('Rol Pago'),
+    loadComponent: () => import('./pages/run-detail-page/run-detail-page.component').then(m => m.RunDetailPageComponent),
+  },
+  // Rol Pago de un mes sin rol todavía (?period=AAAA-MM): cabecera y «Generar Rol».
+  {
+    path: 'rol', ...guards, data: data('Rol Pago'),
     loadComponent: () => import('./pages/run-detail-page/run-detail-page.component').then(m => m.RunDetailPageComponent),
   },
   {

@@ -112,8 +112,15 @@ export class PayrollService {
     return this.call('savePayrollNovelties', { period, add: [n] });
   }
   deleteNovelty(period: string, id: string) { return this.call('savePayrollNovelties', { period, delete: [id] }); }
-  createRun(period: string) { return this.call<{ runId: string; version: number }>('createPayrollRun', { period }); }
-  recalculate(runId: string) { return this.call('recalculatePayrollRun', { runId }); }
+  /** `date` = fecha del rol y del asiento (un día del mes); sin ella, el último día del mes. */
+  createRun(period: string, date?: string) {
+    return this.call<{ runId: string; version: number }>('createPayrollRun', { period, ...(date ? { date } : {}) });
+  }
+  recalculate(runId: string, date?: string) { return this.call('recalculatePayrollRun', { runId, ...(date ? { date } : {}) }); }
+  /** Altas y bajas de novedades del mes en una sola llamada (hasta 200 cambios). */
+  saveNovelties(period: string, add: Record<string, unknown>[], del: string[]) {
+    return this.call('savePayrollNovelties', { period, ...(add.length ? { add } : {}), ...(del.length ? { delete: del } : {}) });
+  }
   approve(runId: string) { return this.call<{ accountingEntryId: string; number: number }>('approvePayrollRun', { runId }); }
   reverse(runId: string, reason: string) { return this.call('reversePayrollRun', { runId, reason }); }
   sendEmails(runId: string, payslipIds: string[] = []) {
@@ -176,6 +183,7 @@ function toRun(id: string, d: Record<string, any>): PayrollRun {
     blockingErrors: (d['blockingErrors'] ?? []).map(str).filter(Boolean),
     accountingEntryId: d['accountingEntryId'] ?? null, reversalEntryId: d['reversalEntryId'] ?? null,
     reversalReason: str(d['reversalReason']), approvedAt: date(d['approvedAt']), reversedAt: date(d['reversedAt']),
+    entryDate: str(d['entryDate']),
     paidCents: num(d['paidCents']), paymentStatus: payStatus(d['paymentStatus']),
   };
 }
@@ -184,8 +192,8 @@ export function toPayslip(id: string, d: Record<string, any>): Payslip {
   const e = d['employee'] ?? {};
   return {
     id, runId: str(d['runId']), period: str(d['period']), employeeId: str(d['employeeId']), status: d['status'] ?? 'draft',
-    employee: { name: str(e['name']), taxId: str(e['taxId']), email: str(e['email']), position: str(e['position']), iessNumber: str(e['iessNumber']) },
-    workedDays: num(d['workedDays']),
+    employee: { name: str(e['name']), taxId: str(e['taxId']), email: str(e['email']), position: str(e['position']), iessNumber: str(e['iessNumber']), salaryCents: num(e['salaryCents']) },
+    workedDays: num(d['workedDays']), taxableCents: num(d['taxableCents']),
     earnings: d['earnings'] ?? [], deductions: d['deductions'] ?? [], employerCosts: d['employerCosts'] ?? [], provisions: d['provisions'] ?? [],
     netCents: num(d['netCents']), emailSent: d['emailSent'] === true, emailTo: str(d['emailTo']), emailError: str(d['emailError']),
     paidCents: num(d['paidCents']), paymentStatus: payStatus(d['paymentStatus']),

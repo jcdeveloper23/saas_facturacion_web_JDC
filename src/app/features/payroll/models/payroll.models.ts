@@ -81,6 +81,8 @@ export interface PayrollRun {
   reversalReason: string;
   approvedAt: Date | null;
   reversedAt: Date | null;
+  /** Fecha del rol y del asiento ('AAAA-MM-DD', un día del mes); vacía = último día del mes (NOMINA_ROL_PAGO.md). */
+  entryDate: string;
   /** Lo pagado de la nómina (NOMINA_PAGOS.md §4); 0 si nunca se pagó. */
   paidCents: number;
   paymentStatus: PaymentStatus;
@@ -93,6 +95,9 @@ export interface PayslipLine {
   label: string;
   amountCents: number;
   qty?: number;
+  /** Impuesto a la renta: bruto y descuento por discapacidad. */
+  grossCents?: number;
+  discountCents?: number;
 }
 
 export interface Payslip {
@@ -101,8 +106,10 @@ export interface Payslip {
   period: string;
   employeeId: string;
   status: RunStatus;
-  employee: { name: string; taxId: string; email: string; position: string; iessNumber: string };
+  employee: { name: string; taxId: string; email: string; position: string; iessNumber: string; salaryCents: number };
   workedDays: number;
+  /** Base imponible del IESS del mes. */
+  taxableCents: number;
   earnings: PayslipLine[];
   deductions: PayslipLine[];
   employerCosts: PayslipLine[];
@@ -126,12 +133,15 @@ export interface PayrollNovelty {
   note: string;
   /** La novedad la creó un anticipo (payrollAdvances): no se quita aquí. */
   advanceId?: string;
+  /** Solo en incomeTax: bruto y descuento por discapacidad (amountCents = bruto − descuento). */
+  grossCents?: number;
+  discountCents?: number;
 }
 
 export type NoveltyType =
   | 'overtime50' | 'overtime100' | 'weekend' | 'nightShift'
-  | 'commission' | 'bonusTaxable' | 'bonusNonTaxable'
-  | 'advance' | 'otherDeduction' | 'unpaidLeave';
+  | 'commission' | 'bonusTaxable' | 'bonusNonTaxable' | 'otherIncome'
+  | 'advance' | 'otherDeduction' | 'fine' | 'incomeTax' | 'unpaidLeave';
 
 export interface NoveltyTypeInfo { code: NoveltyType; label: string; unit: 'hours' | 'days' | 'amount' }
 
@@ -143,8 +153,11 @@ export const NOVELTY_TYPES: NoveltyTypeInfo[] = [
   { code: 'commission', label: 'Comisión', unit: 'amount' },
   { code: 'bonusTaxable', label: 'Bono que aporta al IESS', unit: 'amount' },
   { code: 'bonusNonTaxable', label: 'Bono que no aporta al IESS', unit: 'amount' },
+  { code: 'otherIncome', label: 'Otros ingresos (aportan al IESS)', unit: 'amount' },
   { code: 'advance', label: 'Anticipo', unit: 'amount' },
   { code: 'otherDeduction', label: 'Otra deducción', unit: 'amount' },
+  { code: 'fine', label: 'Multa', unit: 'amount' },
+  { code: 'incomeTax', label: 'Impuesto a la renta (retención)', unit: 'amount' },
   { code: 'unpaidLeave', label: 'Permiso sin sueldo', unit: 'days' },
 ];
 
