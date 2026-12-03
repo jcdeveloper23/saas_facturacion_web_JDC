@@ -102,12 +102,13 @@ es menor al salario básico unificado»). Ahora el **tipo de colaborador «Tiemp
 activa `partTime` en el cálculo:
 
 - **No se bloquea** un sueldo menor al SBU (en jornada completa sigue bloqueado, y el mensaje sugiere el tipo).
-- **14.º proporcional**: fracción de la jornada = sueldo ÷ SBU (tope 1). Provisión o pago mensual =
-  SBU × fracción ÷ 12 × días ÷ 30; el lote del 14.º usa la fracción de cada mes (`payslips.fourteenthFactor`).
+- **14.º proporcional a la jornada**: fracción = `weeklyHours` ÷ 40 (ficha, 1–39); **sin horas, media jornada (20 →
+  0,5)**, que es lo que hace el sistema actual de la empresa (2026-12-03: Puchi y Bueno, sueldo 300, XIV 20,08; el rol
+  de Puchi de octubre, 301,73, se reproduce al centavo en `payroll-employee-profile.test.ts`). El lote del 14.º usa la
+  fracción de cada mes (`payslips.fourteenthFactor`).
 - 13.º, IESS y fondos de reserva no cambian: ya salen de lo ganado.
 
-⚠️ **Criterio provisional, a confirmar con Jessica Zari**: (a) fracción por sueldo ÷ SBU en vez de horas pactadas (la
-ficha no tiene horas); (b) el valor de la hora extra sigue con el divisor 240 de la jornada completa. Si ella pide horas,
+⚠️ **Criterio provisional, a confirmar con Jessica Zari**: (a) media jornada por defecto cuando la ficha no trae horas; (b) el valor de la hora extra sigue con el divisor 240 de la jornada completa. Si ella pide horas,
 se agrega `weeklyHours` y la fracción pasa a horas ÷ 40.
 
 Pruebas: Jest **147/147**, integración **15/15** (se corrigió una prueba que dependía del reloj: «diciembre no se abre»).

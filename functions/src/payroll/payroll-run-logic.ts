@@ -100,6 +100,7 @@ export const BANK_ACCOUNT_TYPES = ['savings', 'checking'];
 
 export interface EmployeeProfile {
   collaboratorType?: string;
+  weeklyHours?: number;
   description?: string;
   assumesIessPersonal?: boolean;
   disabilityPct?: number;
@@ -133,6 +134,13 @@ export function validateProfile(e: Record<string, any>): Ok<EmployeeProfile> {
     const v = e.disabilityPct;
     if (!Number.isInteger(v) || v < 0 || v > 100) return { ok: false, error: 'El porcentaje de discapacidad va de 0 a 100.' };
     out.disabilityPct = v;
+  }
+  if (has('weeklyHours')) {
+    const v = e.weeklyHours;
+    if (v !== 0 && (!Number.isInteger(v) || v < 1 || v > 39)) {
+      return { ok: false, error: 'Las horas semanales del tiempo parcial van de 1 a 39 (0 = media jornada, 20).' };
+    }
+    out.weeklyHours = v;
   }
   if (has('familyDependents')) {
     const v = e.familyDependents;
@@ -260,6 +268,7 @@ export function toEmployeeInput(
     endDate: d.endDate ? String(d.endDate) : null,
     workdayType: (d.workdayType ?? 'full') as PayrollEmployeeInput['workdayType'],
     partTime: d.collaboratorType === 'partTime',
+    ...(Number.isInteger(d.weeklyHours) && d.weeklyHours > 0 ? { weeklyHours: d.weeklyHours } : {}),
     region: (companyRegion ?? d.region ?? 'sierra') as PayrollEmployeeInput['region'],
     expenseGroup: (d.expenseGroup ?? 'admin') as PayrollEmployeeInput['expenseGroup'],
     thirteenthMode: d.thirteenthMode ?? 'monthly',

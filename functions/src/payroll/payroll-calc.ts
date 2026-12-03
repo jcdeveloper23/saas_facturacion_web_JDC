@@ -83,10 +83,10 @@ export function calculatePayslip(input: {
   // Regla 5 y L7: solo jornada completa (la eficiente también lo es).
   if (e.workdayType === 'partial') errors.push('La jornada parcial todavía no se calcula en este módulo.');
   const sbuCents = roundCents(p.sbu! * 100);
-  // Tiempo parcial (criterio provisional, NOMINA_COLABORADOR.md §7, a confirmar con
-  // Jessica Zari): el sueldo es proporcional a las horas, así que puede ser menor al
-  // SBU; la fracción de la jornada es sueldo ÷ SBU, y con ella sale el 14.º.
-  const fourteenthFactor = e.partTime && sbuCents > 0 ? Math.min(1, e.salaryCents / sbuCents) : 1;
+  // Tiempo parcial (NOMINA_COLABORADOR.md §7): el sueldo es proporcional a las horas,
+  // así que puede ser menor al SBU; el 14.º es horas ÷ 40. Sin horas en la ficha,
+  // media jornada (20), como el sistema actual de la empresa (XIV 20,08 en 2026).
+  const fourteenthFactor = e.partTime ? Math.min(1, Math.max(0, (e.weeklyHours ?? 20) / 40)) : 1;
   if (e.workdayType !== 'partial' && !e.partTime && e.salaryCents < sbuCents) {
     errors.push(`El sueldo de ${e.name} es menor al salario básico unificado. Si trabaja medio tiempo, ` +
       'ponle «Tiempo parcial» en Tipo Colaborador.');

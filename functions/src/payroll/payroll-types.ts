@@ -57,6 +57,8 @@ export interface PayrollEmployeeInput {
    * ser menor al SBU y el 14.º es proporcional (NOMINA_COLABORADOR.md §7).
    */
   partTime?: boolean;
+  /** Horas por semana del tiempo parcial (de 40). Sin dato: 20, media jornada. */
+  weeklyHours?: number;
   /** La empresa paga el aporte personal (no se descuenta al empleado). */
   assumesIessPersonal?: boolean;
 }

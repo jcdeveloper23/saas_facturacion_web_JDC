@@ -81,21 +81,28 @@ describe('tiempo parcial (NOMINA_COLABORADOR.md §7)', () => {
     expect(calc(emp({ salaryCents: 25951 })).errors.join(' ')).toMatch(/menor al salario básico.*Tiempo parcial/);
     expect(calc(emp({ salaryCents: 25951, partTime: true })).errors).toEqual([]);
   });
-  it('14.º proporcional: sueldo ÷ SBU (259,51 / 482 de 40,17)', () => {
-    const r = calc(emp({ salaryCents: 25951, partTime: true }));
-    expect(r.fourteenthFactor).toBeCloseTo(25951 / 48200, 5);
-    expect(amount(r, 'fourteenthAccrued')).toBe(Math.round(48200 * (25951 / 48200) / 12)); // 21,63
+  it('14.º de media jornada: 20,08, como el sistema actual (Puchi, octubre 2026)', () => {
+    const r = calc(emp({ salaryCents: 30000, partTime: true }));
+    expect(r.fourteenthFactor).toBe(0.5);
+    expect(amount(r, 'fourteenthAccrued')).toBe(2008);
     expect(amount(calc(emp()), 'fourteenthAccrued')).toBe(4017);
   });
-  it('tiempo parcial con sueldo ≥ SBU: 14.º completo; jornada completa no lleva factor', () => {
-    expect(calc(emp({ partTime: true })).fourteenthFactor).toBeUndefined();
+  it('con horas en la ficha: horas ÷ 40', () => {
+    expect(calc(emp({ salaryCents: 36150, partTime: true, weeklyHours: 30 })).fourteenthFactor).toBe(0.75);
+  });
+  it('rol de Puchi al centavo: neto 301,73', () => {
+    const r = calculatePayslip({ params: P, year: 2026, month: 10, novelties: [{ employeeId: 'e1', type: 'otherDeduction', amountCents: 1500 }],
+      employee: emp({ salaryCents: 30000, partTime: true, thirteenthMode: 'monthly', fourteenthMode: 'monthly', reserveFundMode: 'accumulated', hireDate: '2026-02-01' }) })!;
+    expect(r.netCents).toBe(30173);
+  });
+  it('jornada completa no lleva factor', () => {
     expect(calc(emp()).fourteenthFactor).toBeUndefined();
   });
   it('el lote del 14.º usa la fracción de cada mes', () => {
     const slip = (period: string, f?: number) => ({ period, taxableCents: 25951, workedDays: 30, fourteenthFactor: f,
       provisions: [{ concept: 'fourteenthAccrued', label: '', amountCents: 2163 }] });
     const l = bonusLine({ kind: 'fourteenth', year: 2026, region: 'sierra', sbuCentsAtPayment: 48200,
-      payslips: [slip('2026-05', 0.5), slip('2026-06', 0.5)] });
+      payslips: [slip('2026-05', 0.5), slip('2026-06', 0.5)] });  // 60 días × 0,5
     expect(l.amountCents).toBe(Math.round(48200 * 30 / 360)); // 60 días × 0,5 = 30 días
   });
   it('toEmployeeInput: el tipo «Tiempo parcial» lo activa', () => {
