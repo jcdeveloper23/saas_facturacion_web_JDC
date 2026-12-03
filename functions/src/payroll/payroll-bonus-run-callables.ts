@@ -66,6 +66,7 @@ async function computeLines(db: Db, companyId: string, k: BonusRunKeyInput, payD
   for (const [employeeId, slips] of byEmp) {
     const input: ApprovedPayslipForBonus[] = slips.map((s) => ({
       period: s.period, taxableCents: Number(s.taxableCents ?? 0), workedDays: Number(s.workedDays ?? 0),
+      ...(s.fourteenthFactor !== undefined ? { fourteenthFactor: Number(s.fourteenthFactor) } : {}),
       provisions: Array.isArray(s.provisions) ? s.provisions : [],
     }));
     const l = bonusLine({ kind: k.kind, year: k.year, region: k.region ?? undefined, payslips: input, sbuCentsAtPayment: sbuCents });

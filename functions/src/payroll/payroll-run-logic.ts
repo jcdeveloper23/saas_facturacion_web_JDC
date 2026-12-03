@@ -259,6 +259,7 @@ export function toEmployeeInput(
     hireDate: String(d.hireDate ?? ''),
     endDate: d.endDate ? String(d.endDate) : null,
     workdayType: (d.workdayType ?? 'full') as PayrollEmployeeInput['workdayType'],
+    partTime: d.collaboratorType === 'partTime',
     region: (companyRegion ?? d.region ?? 'sierra') as PayrollEmployeeInput['region'],
     expenseGroup: (d.expenseGroup ?? 'admin') as PayrollEmployeeInput['expenseGroup'],
     thirteenthMode: d.thirteenthMode ?? 'monthly',

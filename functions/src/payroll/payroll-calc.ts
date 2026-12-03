@@ -83,8 +83,13 @@ export function calculatePayslip(input: {
   // Regla 5 y L7: solo jornada completa (la eficiente también lo es).
   if (e.workdayType === 'partial') errors.push('La jornada parcial todavía no se calcula en este módulo.');
   const sbuCents = roundCents(p.sbu! * 100);
-  if (e.workdayType !== 'partial' && e.salaryCents < sbuCents) {
-    errors.push(`El sueldo de ${e.name} es menor al salario básico unificado.`);
+  // Tiempo parcial (criterio provisional, NOMINA_COLABORADOR.md §7, a confirmar con
+  // Jessica Zari): el sueldo es proporcional a las horas, así que puede ser menor al
+  // SBU; la fracción de la jornada es sueldo ÷ SBU, y con ella sale el 14.º.
+  const fourteenthFactor = e.partTime && sbuCents > 0 ? Math.min(1, e.salaryCents / sbuCents) : 1;
+  if (e.workdayType !== 'partial' && !e.partTime && e.salaryCents < sbuCents) {
+    errors.push(`El sueldo de ${e.name} es menor al salario básico unificado. Si trabaja medio tiempo, ` +
+      'ponle «Tiempo parcial» en Tipo Colaborador.');
   }
 
   // ── Días (L4) ──────────────────────────────────────────────────────────
@@ -134,7 +139,7 @@ export function calculatePayslip(input: {
     ...(e.assumesIessPersonal ? [line('iessPersonalAssumed', pct(taxable, p.iess.personalPct!))] : []),
   ].filter(l => l.amountCents > 0);
   const thirteenth = roundCents(taxable / p.thirteenth.divisor!);
-  const fourteenth = roundCents(sbuCents / p.fourteenth.divisor! * workedDays / 30);
+  const fourteenth = roundCents(sbuCents * fourteenthFactor / p.fourteenth.divisor! * workedDays / 30);
   const fundDaysInSpan = reserveFundDays(year, month, span, e.hireDate, e.priorServiceDays);
   const fundDays = Math.min(workedDays, fundDaysInSpan);
   // Provisional (NOMINA_E2.md §11, punto k): los permisos no traen fechas, así
@@ -201,5 +206,6 @@ export function calculatePayslip(input: {
   return {
     employeeId: e.id, workedDays, taxableCents: taxable,
     earnings, deductions, employerCosts, provisions, netCents, warnings, errors, loanBalances,
+    ...(fourteenthFactor < 1 ? { fourteenthFactor: Math.round(fourteenthFactor * 1e6) / 1e6 } : {}),
   };
 }

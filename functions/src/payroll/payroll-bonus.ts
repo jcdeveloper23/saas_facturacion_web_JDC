@@ -27,6 +27,8 @@ export interface ApprovedPayslipForBonus {
   period: string;
   taxableCents: number;
   workedDays: number;
+  /** Fracción del 14.º del mes (tiempo parcial); 1 si no viene. */
+  fourteenthFactor?: number;
   provisions: PayslipLine[];
 }
 
@@ -84,7 +86,7 @@ export function bonusLine(input: {
   } else {
     const sbu = input.sbuCentsAtPayment ?? 0;
     if (sbu <= 0) errors.push('Falta el salario básico vigente a la fecha del pago del décimo cuarto.');
-    amount = roundCents(sbu * acumulados.reduce((s, p) => s + p.workedDays, 0) / 360);
+    amount = roundCents(sbu * acumulados.reduce((s, p) => s + p.workedDays * (p.fourteenthFactor ?? 1), 0) / 360);
   }
   const paid = input.alreadyPaidCents ?? 0;
   const balance = amount - paid;

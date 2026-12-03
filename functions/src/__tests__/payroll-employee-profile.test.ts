@@ -74,3 +74,32 @@ describe('ficha del colaborador', () => {
     expect(r.ok && r.value.profile).toEqual({ assumesIessPersonal: true, bankAccountType: 'savings' });
   });
 });
+
+describe('tiempo parcial (NOMINA_COLABORADOR.md §7)', () => {
+  const { bonusLine } = require('../payroll/payroll-bonus');
+  it('sueldo bajo el SBU: completo se bloquea, tiempo parcial no', () => {
+    expect(calc(emp({ salaryCents: 25951 })).errors.join(' ')).toMatch(/menor al salario básico.*Tiempo parcial/);
+    expect(calc(emp({ salaryCents: 25951, partTime: true })).errors).toEqual([]);
+  });
+  it('14.º proporcional: sueldo ÷ SBU (259,51 / 482 de 40,17)', () => {
+    const r = calc(emp({ salaryCents: 25951, partTime: true }));
+    expect(r.fourteenthFactor).toBeCloseTo(25951 / 48200, 5);
+    expect(amount(r, 'fourteenthAccrued')).toBe(Math.round(48200 * (25951 / 48200) / 12)); // 21,63
+    expect(amount(calc(emp()), 'fourteenthAccrued')).toBe(4017);
+  });
+  it('tiempo parcial con sueldo ≥ SBU: 14.º completo; jornada completa no lleva factor', () => {
+    expect(calc(emp({ partTime: true })).fourteenthFactor).toBeUndefined();
+    expect(calc(emp()).fourteenthFactor).toBeUndefined();
+  });
+  it('el lote del 14.º usa la fracción de cada mes', () => {
+    const slip = (period: string, f?: number) => ({ period, taxableCents: 25951, workedDays: 30, fourteenthFactor: f,
+      provisions: [{ concept: 'fourteenthAccrued', label: '', amountCents: 2163 }] });
+    const l = bonusLine({ kind: 'fourteenth', year: 2026, region: 'sierra', sbuCentsAtPayment: 48200,
+      payslips: [slip('2026-05', 0.5), slip('2026-06', 0.5)] });
+    expect(l.amountCents).toBe(Math.round(48200 * 30 / 360)); // 60 días × 0,5 = 30 días
+  });
+  it('toEmployeeInput: el tipo «Tiempo parcial» lo activa', () => {
+    expect(toEmployeeInput('e1', { collaboratorType: 'partTime', salaryCents: 1 }).partTime).toBe(true);
+    expect(toEmployeeInput('e1', { collaboratorType: 'regular', salaryCents: 1 }).partTime).toBe(false);
+  });
+});

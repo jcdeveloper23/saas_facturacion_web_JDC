@@ -102,12 +102,14 @@ it('ejercicio cerrado: no se reversa', async () => {
   expect((await db.doc(`companies/${C}/journal_entries/${a.accountingEntryId}`).get()).get('status')).toBe('posted');
 });
 
-it('editar desde Conecta no borra los días previos ni el grupo; diciembre todavía no se abre', async () => {
+it('editar desde Conecta no borra los días previos ni el grupo; un mes futuro no se abre', async () => {
   await db.doc(`companies/${C}/payrollEmployees/p1`).update({ priorServiceDays: 120, groupId: 'g1' });
   await call(upsertPayrollEmployee, { personaId: 'p1', employee: { ...emp, bankAccount: 'Pichincha 123' } }, admin1);
   const e = (await db.doc(`companies/${C}/payrollEmployees/p1`).get()).data()!;
   expect(e.priorServiceDays).toBe(120);
   expect(e.groupId).toBe('g1');
   expect(e.bankAccount).toBe('Pichincha 123');
-  await expect(call(createPayrollRun, { period: '2026-12' }, admin1)).rejects.toMatchObject({ code: 'failed-precondition' });
+  // Un mes que no empezó no se abre (con el reloj real: el mes que viene a dos años).
+  const future = `${new Date().getFullYear() + 2}-01`;
+  await expect(call(createPayrollRun, { period: future }, admin1)).rejects.toMatchObject({ code: 'failed-precondition' });
 });

@@ -94,3 +94,22 @@ la empresa no los tiene, así que salen de la ficha:
 `validateEmployee` escribe esos cuatro **solo si vienen** (una pantalla vieja que los manda sigue funcionando; una nueva
 que no los manda no los borra). Callable nueva: `savePayrollRegion({companyId, region})`; `getPayrollAccounts` devuelve
 además `region`. Pruebas: Jest **142/142**, integración **15/15**.
+
+## 7. Tiempo parcial (2026-12-03)
+
+En WECONNECT, tres colaboradores de tiempo parcial ganan menos del SBU y la nómina no se podía aprobar («El sueldo de …
+es menor al salario básico unificado»). Ahora el **tipo de colaborador «Tiempo parcial»** (`collaboratorType: 'partTime'`)
+activa `partTime` en el cálculo:
+
+- **No se bloquea** un sueldo menor al SBU (en jornada completa sigue bloqueado, y el mensaje sugiere el tipo).
+- **14.º proporcional**: fracción de la jornada = sueldo ÷ SBU (tope 1). Provisión o pago mensual =
+  SBU × fracción ÷ 12 × días ÷ 30; el lote del 14.º usa la fracción de cada mes (`payslips.fourteenthFactor`).
+- 13.º, IESS y fondos de reserva no cambian: ya salen de lo ganado.
+
+⚠️ **Criterio provisional, a confirmar con Jessica Zari**: (a) fracción por sueldo ÷ SBU en vez de horas pactadas (la
+ficha no tiene horas); (b) el valor de la hora extra sigue con el divisor 240 de la jornada completa. Si ella pide horas,
+se agrega `weeklyHours` y la fracción pasa a horas ÷ 40.
+
+Pruebas: Jest **147/147**, integración **15/15** (se corrigió una prueba que dependía del reloj: «diciembre no se abre»).
+Despliegue: `createPayrollRun`, `recalculatePayrollRun`, `approvePayrollRun`, `createPayrollBonusRun`,
+`recalculatePayrollBonusRun`, `payPayrollBonusRun`.

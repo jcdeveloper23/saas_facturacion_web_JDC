@@ -173,6 +173,7 @@ export function payslipDoc(p: {
       salaryCents: e.salaryCents ?? 0, hireDate: e.hireDate ?? '',
     },
     workedDays: r.workedDays,
+    ...(r.fourteenthFactor !== undefined ? { fourteenthFactor: r.fourteenthFactor } : {}),
     taxableCents: r.taxableCents,
     earnings: r.earnings,
     deductions: r.deductions,

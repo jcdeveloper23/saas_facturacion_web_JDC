@@ -52,6 +52,11 @@ export interface PayrollEmployeeInput {
   reserveFundMode: PayMode;
   /** Días trabajados antes con el mismo empleador (reingreso, art. 197). */
   priorServiceDays?: number;
+  /**
+   * Tiempo parcial (tipo de colaborador `partTime`, 2026-12-03): el sueldo puede
+   * ser menor al SBU y el 14.º es proporcional (NOMINA_COLABORADOR.md §7).
+   */
+  partTime?: boolean;
   /** La empresa paga el aporte personal (no se descuenta al empleado). */
   assumesIessPersonal?: boolean;
 }
@@ -124,6 +129,8 @@ export interface PayslipResult {
   errors: string[];
   /** Saldo de cada préstamo después de este rol. */
   loanBalances: { loanId: string; balanceCents: number }[];
+  /** Fracción del 14.º: 1 en jornada completa; sueldo ÷ SBU en tiempo parcial. */
+  fourteenthFactor?: number;
 }
 
 /** Rótulos del rol. Los de los décimos mensuales son los de MDT-2015-0087, Disp. Gen. Segunda. */
