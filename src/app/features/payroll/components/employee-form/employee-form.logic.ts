@@ -18,6 +18,8 @@ export function emptyEmployeeForm() {
     hireDate: '', endDate: '', salary: '', isActive: true, iessNumber: '', bankAccount: '',
     accReserve: false, accThirteenth: false, accFourteenth: false,
     ...toEmployeeProfile({}),
+    /** '' = media jornada (se manda 0). */
+    weeklyHours: '' as string | number,
   };
 }
 export type EmployeeFormValue = ReturnType<typeof emptyEmployeeForm>;
@@ -41,6 +43,7 @@ export function formFromEmployee(e: PayrollEmployee, position: string): Employee
   return {
     ...emptyEmployeeForm(),
     ...toEmployeeProfile(e as unknown as Record<string, any>),
+    weeklyHours: e.weeklyHours || '',
     taxIdType: guessIdType(e), taxId: asCedula(e.taxId),
     firstNames: split ? e.firstNames : e.name, lastNames: split ? e.lastNames : '',
     email: e.email, position, groupId: e.groupId,
@@ -70,6 +73,10 @@ export function formProblem(v: EmployeeFormValue): string {
   if (!v.hireDate) return 'Elige la fecha de ingreso.';
   if (!parseMoneyCents(v.salary)) return 'Escribe el sueldo con decimales, sin separador de miles: p. ej. 1234,56.';
   if (v.endDate && v.endDate < v.hireDate) return 'La salida no puede ser antes del ingreso.';
+  if (v.collaboratorType === 'partTime' && String(v.weeklyHours ?? '').trim() !== '') {
+    const h = Number(v.weeklyHours);
+    if (!Number.isInteger(h) || h < 1 || h > 39) return 'Las horas semanales del tiempo parcial van de 1 a 39 (vacío = 20).';
+  }
   const dis = Number(v.disabilityPct || 0);
   if (!Number.isInteger(dis) || dis < 0 || dis > 100) return 'La discapacidad va de 0 a 100 %, sin decimales.';
   const deps = Number(v.familyDependents || 0);

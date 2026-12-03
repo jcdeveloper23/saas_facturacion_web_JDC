@@ -23,6 +23,8 @@ export interface EmployeeProfile {
   notes: string;
   /** Solo clasifica (sistema actual): no cambia el cálculo. */
   collaboratorType: string;
+  /** Tiempo parcial: horas a la semana (1–39); 0 = media jornada (20). El 14.º se paga en horas ÷ 40. */
+  weeklyHours: number;
   description: string;
 }
 
@@ -75,6 +77,7 @@ export function toEmployeeProfile(d: Record<string, any>): EmployeeProfile {
     bankName: str(d['bankName'], 80),
     bankAccountType: pick(d['bankAccountType'], ['savings', 'checking'] as const),
     notes: str(d['notes'], 500),
+    weeklyHours: int(d['weeklyHours'], 39),
     collaboratorType: pick(d['collaboratorType'], Object.keys(COLLABORATOR_TYPE_LABELS)),
     description: str(d['description'], 500),
   };
@@ -87,5 +90,7 @@ export function profilePayload(v: Record<string, any>): EmployeeProfile {
     assumesIessPersonal: v['assumesIessPersonal'] === true,
     disabilityPct: Math.trunc(Number(v['disabilityPct'] || 0)),
     familyDependents: Math.trunc(Number(v['familyDependents'] || 0)),
+    // Solo cuenta en tiempo parcial; vacío = 0 (media jornada).
+    weeklyHours: v['collaboratorType'] === 'partTime' ? Math.trunc(Number(v['weeklyHours'] || 0)) : 0,
   });
 }

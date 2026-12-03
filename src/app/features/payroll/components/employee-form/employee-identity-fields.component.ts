@@ -24,6 +24,13 @@ import {
       @for (o of entries(collaborator); track o[0]) { <option [value]="o[0]">{{ o[1] }}</option> }
     </select>
   </c-col>
+  @if (group.get('collaboratorType')?.value === 'partTime') {
+    <c-col md="4">
+      <label cLabel>Horas semanales (tiempo parcial)</label>
+      <input cFormControl type="number" min="1" max="39" step="1" formControlName="weeklyHours" placeholder="20" />
+      <small class="text-secondary">Vacío = media jornada (20 h). El décimo cuarto se paga en proporción: horas ÷ 40.</small>
+    </c-col>
+  }
   <c-col md="4">
     <label cLabel>Tipo identificación *</label>
     <select cSelect formControlName="taxIdType">
