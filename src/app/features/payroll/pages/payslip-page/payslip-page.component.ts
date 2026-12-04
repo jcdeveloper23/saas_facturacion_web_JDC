@@ -6,6 +6,7 @@ import { AlertModule, BadgeModule, ButtonModule, CardModule, GridModule, Spinner
 
 import { NotificationService } from '../../../../core/services/notification.service';
 import { PayrollTabsComponent } from '../../components/payroll-tabs.component';
+import { PdfPreviewModalComponent } from '../../components/pdf-preview-modal.component';
 import { Payslip, PayslipLine, RUN_STATUS, money, periodLabel, sumLines } from '../../models/payroll.models';
 import { PayrollService, payrollErrorMessage } from '../../services/payroll.service';
 
@@ -16,7 +17,8 @@ import { PayrollService, payrollErrorMessage } from '../../services/payroll.serv
 @Component({
   selector: 'app-payroll-payslip-page',
   standalone: true,
-  imports: [CommonModule, RouterLink, AlertModule, BadgeModule, ButtonModule, CardModule, GridModule, SpinnerModule, PayrollTabsComponent],
+  imports: [CommonModule, RouterLink, AlertModule, BadgeModule, ButtonModule, CardModule, GridModule, SpinnerModule, PayrollTabsComponent,
+    PdfPreviewModalComponent],
   template: `
 @if (loading()) {
   <div class="text-center py-5"><c-spinner color="primary"></c-spinner></div>
@@ -34,7 +36,7 @@ import { PayrollService, payrollErrorMessage } from '../../services/payroll.serv
     </div>
     <div class="d-flex gap-2">
       <button cButton color="secondary" variant="outline" size="sm" (click)="pdf()" [disabled]="p.status === 'draft' || busy()">
-        @if (busy() === 'pdf') { <c-spinner size="sm" class="me-1"></c-spinner> } Descargar PDF
+        Ver PDF
       </button>
       @if (p.status === 'approved') {
         <button cButton color="secondary" variant="outline" size="sm" (click)="email()" [disabled]="busy()">
@@ -66,6 +68,10 @@ import { PayrollService, payrollErrorMessage } from '../../services/payroll.serv
       <ng-container *ngTemplateOutlet="block; context: { title: 'Provisiones (informativo)', lines: p.provisions, sign: 1, muted: true }" />
     </c-col>
   </c-row>
+  @if (preview()) {
+    <app-payroll-pdf-preview-modal [title]="'Rol de pagos · ' + p.employee.name" [load]="loadPdf"
+      (closed)="preview.set(false)" />
+  }
 }
 <ng-template #block let-title="title" let-lines="lines" let-sign="sign" let-muted="muted">
   <c-card class="mb-3">
@@ -105,12 +111,10 @@ export class PayslipPageComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void { this.sub?.unsubscribe(); }
 
-  async pdf(): Promise<void> {
-    this.busy.set('pdf');
-    try { await this.svc.downloadPayslipPdf(this.slip()!.id); }
-    catch (err) { this.notifications.error(payrollErrorMessage(err)); }
-    finally { this.busy.set(''); }
-  }
+  /** Vista previa del PDF antes de imprimir o descargar (el modal llama a getPayslipPdf). */
+  readonly preview = signal(false);
+  pdf(): void { this.preview.set(true); }
+  readonly loadPdf = () => this.svc.payslipPdf(this.slip()!.id);
 
   async email(): Promise<void> {
     const p = this.slip()!;

@@ -129,26 +129,14 @@ export class PayrollService {
       'sendPayslipEmails', { runId, ...(payslipIds.length ? { payslipIds } : {}) }, 300_000);
   }
 
-  /** El PDF llega en base64 (sin URL pública, §5.5) y se descarga como archivo. */
-  async downloadPayslipPdf(payslipId: string): Promise<void> {
-    this.savePdf(await this.call<{ base64: string; fileName: string }>('getPayslipPdf', { payslipId }), 'rol.pdf');
-  }
+  /** El PDF del rol individual en base64 (sin URL pública, §5.5); se ve en la vista previa antes de imprimir. */
+  payslipPdf(payslipId: string) { return this.call<PdfFile>('getPayslipPdf', { payslipId }); }
 
   /** Rol general del mes (toda la nómina con totales), en borrador o aprobado (NOMINA_ROL_PAGO.md §5). */
-  async downloadRunPdf(runId: string): Promise<void> {
-    this.savePdf(await this.call<{ base64: string; fileName: string }>('getPayrollRunPdf', { runId }), 'rol-general.pdf');
-  }
-
-  private savePdf(r: { base64: string; fileName: string }, fallback: string): void {
-    const bytes = Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = r.fileName || fallback;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  runPdf(runId: string) { return this.call<PdfFile>('getPayrollRunPdf', { runId }); }
 }
+
+export interface PdfFile { base64: string; fileName: string }
 
 /** El mensaje que mostrar de un error de callable o de Firestore. */
 export function payrollErrorMessage(err: unknown): string {

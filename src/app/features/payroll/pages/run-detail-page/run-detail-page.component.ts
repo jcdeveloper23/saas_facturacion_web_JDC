@@ -21,6 +21,7 @@ import { PayrollGroup } from '../../models/payroll-loans.models';
 import { PayrollService, payrollErrorMessage } from '../../services/payroll.service';
 import { PayrollLoansService } from '../../services/payroll-loans.service';
 import { RunActions } from './run-actions';
+import { PdfPreviewModalComponent } from '../../components/pdf-preview-modal.component';
 import { exportRolCsv } from '../../components/rol/rol-export';
 
 /**
@@ -35,7 +36,7 @@ import { exportRolCsv } from '../../components/rol/rol-export';
   templateUrl: './run-detail-page.component.html',
   imports: [CommonModule, FormsModule, RouterLink, AlertModule, BadgeModule, ButtonModule, CardModule, FormModule,
     ModalModule, SpinnerModule, PayrollTabsComponent, NoveltiesModalComponent, NewPaymentModalComponent,
-    RunPaymentsCardComponent, RolHeaderComponent, RolTableComponent, RolDetailPanelComponent],
+    RunPaymentsCardComponent, PdfPreviewModalComponent, RolHeaderComponent, RolTableComponent, RolDetailPanelComponent],
 })
 export class RunDetailPageComponent extends RunActions implements OnInit, OnDestroy {
   protected override svc = inject(PayrollService);
@@ -199,21 +200,10 @@ export class RunDetailPageComponent extends RunActions implements OnInit, OnDest
     }
   }
 
+  /** «Imprimir rol general»: vista previa del PDF del servidor (en borrador sale marcado BORRADOR). */
   readonly printing = signal(false);
-
-  /** «Imprimir rol general»: el PDF del servidor (en borrador sale marcado BORRADOR). */
-  async printRun(): Promise<void> {
-    const r = this.run();
-    if (!r) return;
-    this.printing.set(true);
-    try {
-      await this.svc.downloadRunPdf(r.id);
-    } catch (err) {
-      this.notifications.error(payrollErrorMessage(err));
-    } finally {
-      this.printing.set(false);
-    }
-  }
+  printRun(): void { if (this.run()) this.printing.set(true); }
+  readonly loadRunPdf = () => this.svc.runPdf(this.run()!.id);
 
   /** «Excel»: lo que muestra la tabla (con el filtro de grupo) y la fila de totales. */
   exportExcel(): void {

@@ -15,7 +15,7 @@
     <div class="d-flex flex-wrap gap-2">
       <button cButton color="secondary" variant="outline" size="sm" (click)="printRun()" [disabled]="printing()"
               [title]="r.status === 'draft' ? 'Sale marcado BORRADOR; guarda antes los cambios para verlos' : ''">
-        @if (printing()) { <c-spinner size="sm" class="me-1"></c-spinner> } Imprimir rol general
+        Imprimir rol general
       </button>
       <button cButton color="secondary" variant="outline" size="sm" (click)="exportExcel()" [disabled]="rows().length === 0">Excel</button>
       @if (r.status === 'draft') {
@@ -85,6 +85,11 @@
 
   @if (r.status !== 'draft') {
     <app-payroll-run-payments-card [runId]="r.id" />
+  }
+
+  @if (printing()) {
+    <app-payroll-pdf-preview-modal [title]="'Rol general · ' + title(r)" [load]="loadRunPdf" fallbackName="rol-general.pdf"
+      (closed)="printing.set(false)" />
   }
 
   @if (showPay()) {
