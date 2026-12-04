@@ -73,7 +73,8 @@ export class RunDetailPageComponent extends RunActions implements OnInit, OnDest
     const g = this.header().groupId;
     return g ? this.allRows().filter((r) => this.groupOf().get(r.slip.employeeId) === g) : this.allRows();
   });
-  readonly selected = computed(() => this.rows().find((r) => r.slip.employeeId === this.selectedId()) ?? this.rows()[0] ?? null);
+  /** El elegido en la tabla; sin elegido, el detalle muestra «General». */
+  readonly selected = computed(() => this.rows().find((r) => r.slip.employeeId === this.selectedId()) ?? null);
   readonly selectedEmployee = computed(() => this.selected()?.slip.employeeId ?? '');
   readonly period = computed(() => `${this.header().year}-${String(this.header().month).padStart(2, '0')}`);
 

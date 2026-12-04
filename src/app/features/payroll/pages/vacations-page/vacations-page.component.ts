@@ -10,7 +10,7 @@ import { VacationModalComponent } from '../../components/vacation-modal.componen
 import { VoidReasonModalComponent } from '../../components/void-reason-modal.component';
 import { PayrollEmployee } from '../../models/payroll.models';
 import { dayLabel } from '../../models/payroll-payments.models';
-import { PayrollVacation, VacationBalance } from '../../models/payroll-bonus.models';
+import { LEAVE_TYPE_LABELS, PayrollVacation, VacationBalance, isVacationType } from '../../models/payroll-bonus.models';
 import { PayrollBonusService } from '../../services/payroll-bonus.service';
 import { PayrollService, payrollErrorMessage } from '../../services/payroll.service';
 
@@ -44,6 +44,9 @@ export class VacationsPageComponent implements OnInit, OnDestroy {
   readonly busy = signal(false);
 
   readonly day = dayLabel;
+  readonly TYPES = LEAVE_TYPE_LABELS;
+  readonly isVacation = isVacationType;
+  readonly activeEmployees = computed(() => this.sorted().filter((e) => e.isActive));
   readonly sorted = computed(() => [...this.employees()].sort((a, b) =>
     Number(b.isActive) - Number(a.isActive) || a.name.localeCompare(b.name)));
   readonly employee = computed(() => this.employees().find((e) => e.id === this.employeeId()) ?? null);

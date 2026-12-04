@@ -80,7 +80,7 @@
       <small class="text-secondary d-block mt-1">✎ se escribe en la celda; el resto lo calcula el servidor al guardar. El anticipo viene de Anticipos.
         El impuesto a la renta es bruto − descuento por discapacidad.</small>
     }
-    @if (selected(); as s) { <app-payroll-rol-detail-panel [row]="s" [showPayment]="r.status === 'approved'" /> }
+    <app-payroll-rol-detail-panel [rows]="rows()" [row]="selected()" [showPayment]="r.status === 'approved'" />
   }
 
   @if (r.status !== 'draft') {

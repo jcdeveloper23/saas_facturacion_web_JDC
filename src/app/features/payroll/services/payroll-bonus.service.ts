@@ -5,7 +5,7 @@ import { Observable } from 'rxjs';
 
 import { TenantService } from '../../../core/services/tenant.service';
 import {
-  BonusKind, BonusRegion, BonusRunTotals, PayrollBonusRun, PayrollVacation, VacationBalance,
+  BonusKind, BonusRegion, BonusRunTotals, LeaveType, PayrollBonusRun, PayrollVacation, VacationBalance,
 } from '../models/payroll-bonus.models';
 
 /**
@@ -83,7 +83,10 @@ export class PayrollBonusService {
     return this.call<VacationBalance>('getPayrollVacationBalance', { employeeId, ...(asOf ? { asOf } : {}) });
   }
 
-  registerVacation(input: { employeeId: string; from: string; to: string; allowAdvance?: boolean; notes?: string }) {
+  registerVacation(input: {
+    employeeId: string; from: string; to: string; allowAdvance?: boolean; notes?: string;
+    type: LeaveType; reason?: string; responsible?: string; fromTime?: string; toTime?: string;
+  }) {
     return this.call<{ vacationId: string; days: number; balance: VacationBalance }>('registerPayrollVacation', input);
   }
 
@@ -125,5 +128,8 @@ function toVacation(id: string, d: Record<string, any>): PayrollVacation {
     id, employeeId: str(d['employeeId']), employeeName: str(d['employeeName']), from: str(d['from']), to: str(d['to']),
     days: num(d['days']), isAdvance: d['isAdvance'] === true, status: d['status'] === 'voided' ? 'voided' : 'posted',
     notes: str(d['notes']), voidReason: str(d['voidReason']),
+    // Los antiguos, sin tipo: vacación disfrutada.
+    type: ['permission', 'justifiedPermission', 'vacationTaken', 'vacationPaid'].includes(d['type']) ? d['type'] : 'vacationTaken',
+    reason: str(d['reason']), responsible: str(d['responsible']), fromTime: str(d['fromTime']), toTime: str(d['toTime']),
   };
 }

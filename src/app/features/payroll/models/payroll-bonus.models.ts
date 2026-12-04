@@ -90,6 +90,14 @@ export interface VacationBalance {
   nextAnniversary: string;
 }
 
+/** Vacaciones y permisos (NOMINA_DECIMOS.md §6). Solo las vacaciones usan el saldo y no se cruzan. */
+export type LeaveType = 'permission' | 'justifiedPermission' | 'vacationTaken' | 'vacationPaid';
+export const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
+  permission: 'Permiso', justifiedPermission: 'Permiso justificado',
+  vacationTaken: 'Vacación disfrutada', vacationPaid: 'Vacación pagada',
+};
+export const isVacationType = (t: LeaveType) => t === 'vacationTaken' || t === 'vacationPaid';
+
 export interface PayrollVacation {
   id: string;
   employeeId: string;
@@ -99,6 +107,11 @@ export interface PayrollVacation {
   days: number;
   isAdvance: boolean;
   status: 'posted' | 'voided';
+  type: LeaveType;
+  reason: string;
+  responsible: string;
+  fromTime: string;
+  toTime: string;
   notes: string;
   voidReason: string;
 }
