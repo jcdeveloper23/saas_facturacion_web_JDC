@@ -89,3 +89,23 @@ Los **permisos sin sueldo** siguen siendo la novedad `unpaidLeave` de Novedades 
 ## 5. Despliegue
 
 Reglas (`payrollVacations`) y luego la tanda `17-nomina-decimos` de `scripts/deploy-node22.sh`. Después, hosting.
+
+## 6. Vacaciones y Permisos como el sistema actual (2026-12-04)
+
+El formulario de la empresa: **Motivo, Colaborador, Responsable, Fecha salida, Fecha reingreso, Hora salida, Hora
+reingreso y Tipo**. `registerPayrollVacation` acepta además:
+
+| Campo | Valores |
+|---|---|
+| `type` | `permission` «Permiso», `justifiedPermission` «Permiso justificado», `vacationTaken` «Vacación disfrutada» (por defecto), `vacationPaid` «Vacación pagada» |
+| `reason` | Motivo (obligatorio en los permisos, hasta 200) |
+| `responsible` | Responsable (texto, hasta 120) |
+| `fromTime`, `toTime` | `HH:MM` o vacío; el mismo día, el reingreso después de la salida |
+
+- **Solo las vacaciones (disfrutada y pagada) gastan saldo** y no se cruzan entre sí. Los **permisos son solo registro**
+  (decisión del usuario): no descuentan sueldo ni vacaciones y pueden caer en cualquier día. Un permiso sin sueldo
+  sigue siendo «Días» en Rol Pago.
+- Los registros viejos sin `type` cuentan como vacación disfrutada.
+- «Vacación pagada» solo descuenta los días del saldo: **no** genera pago ni asiento (eso va con la liquidación).
+
+Pruebas: Jest **162/162**, integración **16/16**.

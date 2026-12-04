@@ -13,7 +13,7 @@ import { fail, readCompanyId, readId, requirePayrollModule, requirePayrollRole }
 import { loadAllParameters } from './payroll-compute';
 import { pickParameters } from './payroll-dates';
 import { ecuadorToday } from './payroll-run-logic';
-import { overlaps, vacationBalance, vacationProblem, validateVacationInput } from './payroll-vacation-logic';
+import { overlaps, usesVacationBalance, vacationBalance, vacationProblem, validateVacationInput } from './payroll-vacation-logic';
 
 type Db = admin.firestore.Firestore;
 
@@ -36,7 +36,7 @@ async function balanceOf(db: Db, base: string, employeeId: string, asOf: string)
   const emp = await db.doc(`${base}/payrollEmployees/${employeeId}`).get();
   if (!emp.exists) fail('El empleado no está en la nómina.');
   const taken = await db.collection(`${base}/payrollVacations`).where('employeeId', '==', employeeId).get();
-  const live = taken.docs.filter((d) => d.get('status') === 'posted');
+  const live = taken.docs.filter((d) => d.get('status') === 'posted' && usesVacationBalance(d.get('type')));
   const b = vacationBalance({
     hireDate: String(emp.get('hireDate') ?? asOf), priorServiceDays: Number(emp.get('priorServiceDays') ?? 0),
     asOf, baseDays: await baseDaysAt(db, asOf), takenDays: live.reduce((s, d) => s + Number(d.get('days') ?? 0), 0),
@@ -72,21 +72,26 @@ export const registerPayrollVacation = onCall(async (request) => {
     if (emp.get('isActive') !== true) fail('El empleado está inactivo en la nómina.');
     const hireDate = String(emp.get('hireDate') ?? '');
     if (x.from < hireDate) fail('Las vacaciones no pueden ser antes del ingreso.');
-    const live = taken.docs.filter((d) => d.get('status') === 'posted');
-    const clash = live.find((d) => overlaps(x, { from: String(d.get('from')), to: String(d.get('to')) }));
+    const live = taken.docs.filter((d) => d.get('status') === 'posted' && usesVacationBalance(d.get('type')));
+    const isVacation = usesVacationBalance(x.type);
+    // Solo las vacaciones no se cruzan entre sí; un permiso puede caer en cualquier día.
+    const clash = isVacation ? live.find((d) => overlaps(x, { from: String(d.get('from')), to: String(d.get('to')) })) : undefined;
     if (clash) fail(`Se cruza con otras vacaciones del ${clash.get('from')} al ${clash.get('to')}.`);
     const b = vacationBalance({
       hireDate, priorServiceDays: Number(emp.get('priorServiceDays') ?? 0), asOf: x.from, baseDays,
       takenDays: live.reduce((s, d) => s + Number(d.get('days') ?? 0), 0),
     });
-    const problem = vacationProblem(b, x.days, x.allowAdvance);
+    const problem = isVacation ? vacationProblem(b, x.days, x.allowAdvance) : null;
     if (problem) fail(problem);
     const now = admin.firestore.Timestamp.now();
     tx.set(ref, {
       employeeId: x.employeeId, employeeName: String(emp.get('name') ?? ''), from: x.from, to: x.to, days: x.days,
-      isAdvance: x.days > b.availableDays, status: 'posted', notes: x.notes, createdAt: now, createdBy: uid, updatedAt: now,
+      isAdvance: isVacation && x.days > b.availableDays, status: 'posted', notes: x.notes,
+      type: x.type, reason: x.reason, responsible: x.responsible, fromTime: x.fromTime, toTime: x.toTime,
+      createdAt: now, createdBy: uid, updatedAt: now,
     });
-    return { vacationId: ref.id, days: x.days, balance: { ...b, takenDays: b.takenDays + x.days, availableDays: b.availableDays - x.days } };
+    const used = isVacation ? x.days : 0;
+    return { vacationId: ref.id, days: x.days, balance: { ...b, takenDays: b.takenDays + used, availableDays: b.availableDays - used } };
   });
 });
 

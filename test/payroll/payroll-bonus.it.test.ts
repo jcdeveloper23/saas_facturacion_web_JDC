@@ -99,3 +99,13 @@ it('vacaciones: saldo, registro, cruce, sin saldo solo como adelanto, anular', a
   await call(voidPayrollVacation, { vacationId: adv.vacationId, reason: 'se canceló el viaje' });
   expect((await call(getPayrollVacationBalance, { employeeId: 'p1', asOf: '2026-12-01' })).availableDays).toBe(15);
 });
+
+it('permiso: se registra con motivo y horas, sin gastar vacaciones ni chocar con ellas', async () => {
+  const { getPayrollVacationBalance, registerPayrollVacation } = await import('../../functions/src/payroll/payroll-vacation-callables');
+  const antes = (await call(getPayrollVacationBalance, { employeeId: 'p1', asOf: '2026-12-01' })).availableDays;
+  const r = await call(registerPayrollVacation, { employeeId: 'p1', from: '2026-12-05', to: '2026-12-05', type: 'justifiedPermission',
+    reason: 'Cita médica', responsible: 'Jessica', fromTime: '09:00', toTime: '11:00' });
+  const d = await doc(`payrollVacations/${r.vacationId}`);
+  expect(d).toMatchObject({ type: 'justifiedPermission', reason: 'Cita médica', fromTime: '09:00', isAdvance: false });
+  expect((await call(getPayrollVacationBalance, { employeeId: 'p1', asOf: '2026-12-01' })).availableDays).toBe(antes);
+});

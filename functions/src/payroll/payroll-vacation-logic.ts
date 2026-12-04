@@ -67,7 +67,31 @@ export function vacationBalance(p: {
   };
 }
 
-export interface VacationInput { employeeId: string; from: string; to: string; days: number; allowAdvance: boolean; notes: string }
+/**
+ * Tipos de «Vacaciones y Permisos» del sistema actual (2026-12-04). Solo las
+ * vacaciones gastan saldo; los permisos son registro (motivo, horas, responsable).
+ */
+export const LEAVE_TYPES = ['permission', 'justifiedPermission', 'vacationTaken', 'vacationPaid'] as const;
+export type LeaveType = typeof LEAVE_TYPES[number];
+export const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
+  permission: 'Permiso', justifiedPermission: 'Permiso justificado',
+  vacationTaken: 'Vacación disfrutada', vacationPaid: 'Vacación pagada',
+};
+/** Gasta días de vacaciones (los registros viejos, sin tipo, eran vacaciones gozadas). */
+export const usesVacationBalance = (type: unknown) => type === undefined || type === null || type === 'vacationTaken' || type === 'vacationPaid';
+
+export interface VacationInput {
+  employeeId: string; from: string; to: string; days: number; allowAdvance: boolean; notes: string;
+  type: LeaveType; reason: string; responsible: string; fromTime: string; toTime: string;
+}
+
+const hhmm = (v: unknown): string | null => {
+  const s = String(v ?? '').trim();
+  if (!s) return '';
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s);
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null;
+  return `${m[1].padStart(2, '0')}:${m[2]}`;
+};
 
 /** Hasta 60 días en un registro (los 15 + adicionales acumulados de varios años). */
 export function validateVacationInput(raw: Record<string, any>): Ok<VacationInput> {
@@ -79,8 +103,17 @@ export function validateVacationInput(raw: Record<string, any>): Ok<VacationInpu
   if (to < from) return bad('La fecha de regreso no puede ser antes de la salida.');
   const days = calendarDays(from, to);
   if (days > 60) return bad('Un registro de vacaciones tiene hasta 60 días.');
+  const type: LeaveType = raw.type === undefined || raw.type === null || raw.type === '' ? 'vacationTaken' : raw.type;
+  if (!LEAVE_TYPES.includes(type)) return bad('Tipo desconocido: permiso, permiso justificado, vacación disfrutada o pagada.');
+  const fromTime = hhmm(raw.fromTime);
+  const toTime = hhmm(raw.toTime);
+  if (fromTime === null || toTime === null) return bad('Las horas van como HH:MM (de 00:00 a 23:59).');
+  if (from === to && fromTime && toTime && toTime <= fromTime) return bad('La hora de reingreso tiene que ser después de la de salida.');
+  const reason = String(raw.reason ?? '').trim().slice(0, 200);
+  if (!usesVacationBalance(type) && !reason) return bad('Escribe el motivo del permiso.');
   return { ok: true, value: { employeeId, from, to, days, allowAdvance: raw.allowAdvance === true,
-    notes: String(raw.notes ?? '').trim().slice(0, 500) } };
+    notes: String(raw.notes ?? '').trim().slice(0, 500), type, reason,
+    responsible: String(raw.responsible ?? '').trim().slice(0, 120), fromTime, toTime } };
 }
 
 /** Sin saldo: solo con `allowAdvance` (vacaciones adelantadas por acuerdo). */

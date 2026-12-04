@@ -47,3 +47,22 @@ describe('registro', () => {
     expect(overlaps({ from: '2026-12-01', to: '2026-12-15' }, { from: '2026-12-16', to: '2026-12-20' })).toBe(false);
   });
 });
+
+describe('tipos de Vacaciones y Permisos (sistema actual)', () => {
+  const { usesVacationBalance } = require('../payroll/payroll-vacation-logic');
+  const base = { employeeId: 'e1', from: '2026-12-01', to: '2026-12-01' };
+  it('por defecto, vacación disfrutada; los viejos sin tipo gastan saldo', () => {
+    expect(validateVacationInput(base)).toMatchObject({ ok: true, value: { type: 'vacationTaken' } });
+    expect(usesVacationBalance(undefined)).toBe(true);
+    expect(usesVacationBalance('vacationPaid')).toBe(true);
+    expect(usesVacationBalance('permission')).toBe(false);
+  });
+  it('permiso: motivo obligatorio y horas HH:MM', () => {
+    expect(validateVacationInput({ ...base, type: 'permission' }).ok).toBe(false);
+    const r = validateVacationInput({ ...base, type: 'permission', reason: 'Cita médica', fromTime: '9:00', toTime: '11:30', responsible: 'Jessica' });
+    expect(r).toMatchObject({ ok: true, value: { fromTime: '09:00', toTime: '11:30', responsible: 'Jessica' } });
+    expect(validateVacationInput({ ...base, type: 'permission', reason: 'x', fromTime: '11:00', toTime: '10:00' }).ok).toBe(false);
+    expect(validateVacationInput({ ...base, type: 'permission', reason: 'x', fromTime: '25:00' }).ok).toBe(false);
+    expect(validateVacationInput({ ...base, type: 'otro' }).ok).toBe(false);
+  });
+});
