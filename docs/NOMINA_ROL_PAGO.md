@@ -109,5 +109,5 @@ acum., XIV acum., F. res. acum., Vacaciones, Aporte patronal. Sin préstamos. Se
 **Ajuste 2026-12-04 (comparado con el impreso de la empresa):** columnas Correo y «Vacaciones pagar» agregadas; XIII, XIV
 y Fondo reserva muestran lo mensualizado + lo acumulado; **Ingresos y Egresos suman lo acumulado y la provisión de
 vacaciones** (en los dos lados, el neto no cambia), como el sistema actual: García oct. 2026 = 924,34 − 476,74 = 447,60
-(probado en `payroll-run-pdf.test.ts`). Sin las columnas de préstamos (Ant. LP, Préstamo IESS, Prest. IESS H.,
-Préstamo): la empresa no los usa.
+(probado en `payroll-run-pdf.test.ts`). Con las columnas de préstamos (Ant. LP, Préstamo IESS, Prest. IESS H., Préstamo) aunque estén en cero, como
+el impreso (pedido del usuario).

@@ -39,3 +39,10 @@ it('García, octubre 2026, como el impreso del sistema actual: 924,34 − 476,74
   expect([v('XIII'), v('Fondo reserva'), v('Vacaciones pagar'), v('Ingresos'), v('Egresos'), v('Cobrar')])
     .toEqual([6098, 6095, 3049, 92434, 47674, 44760]);
 });
+
+it('columnas de préstamos como el impreso (en cero si no hay)', () => {
+  const labels = RUN_COLUMNS.map((c) => c.label);
+  for (const l of ['Ant. LP', 'Prést. IESS', 'Prest. IESS H.', 'Prést.']) expect(labels).toContain(l);
+  const { rows } = runTable([slip('A', 30000)], () => '');
+  expect(rows[0][labels.indexOf('Prést. IESS')]).toBe(0);
+});

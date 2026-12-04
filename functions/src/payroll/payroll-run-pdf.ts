@@ -25,7 +25,12 @@ export interface RunColumn { label: string; width: number; text?: (s: Slip, bank
  */
 const ACCRUED = ['thirteenthAccrued', 'fourteenthAccrued', 'reserveFundIess', 'vacationAccrued'];
 
-/** Las columnas, en el orden del sistema actual (sin préstamos: la empresa no los usa). */
+/** Cuotas de préstamos de un tipo (la empresa no los usa: salen en cero, como su impreso). */
+const loanOf = (s: Slip, types: string[]) => (s.deductions ?? [])
+  .filter((l: any) => l.concept === 'loan' && types.includes(String(l.loanType ?? 'companyLoan')))
+  .reduce((t: number, l: any) => t + Number(l.amountCents ?? 0), 0);
+
+/** Las columnas, en el orden del impreso del sistema actual (préstamos incluidos, aunque estén en cero). */
 export const RUN_COLUMNS: RunColumn[] = [
   { label: 'Colaborador', width: 100, text: (s) => String(s.employee?.name ?? '') },
   { label: '# Identificación', width: 44, text: (s) => String(s.employee?.taxId ?? '') },
@@ -48,8 +53,12 @@ export const RUN_COLUMNS: RunColumn[] = [
   { label: 'Ingresos', width: 34, cents: (s) => allOf(s.earnings) + sumOf(s.provisions, ACCRUED) },
   { label: 'IESS', width: 28, cents: (s) => sumOf(s.deductions, ['iessPersonal']) },
   { label: 'Anticipo', width: 30, cents: (s) => sumOf(s.deductions, ['advance']) },
+  { label: 'Ant. LP', width: 24, cents: (s) => loanOf(s, ['longTermAdvance']) },
   { label: 'Multa', width: 24, cents: (s) => sumOf(s.deductions, ['fine']) },
   { label: 'Otro egreso', width: 28, cents: (s) => sumOf(s.deductions, ['otherDeduction']) },
+  { label: 'Prést. IESS', width: 28, cents: (s) => loanOf(s, ['iessQuirografario']) },
+  { label: 'Prest. IESS H.', width: 28, cents: (s) => loanOf(s, ['iessHipotecario']) },
+  { label: 'Prést.', width: 24, cents: (s) => loanOf(s, ['companyLoan']) },
   { label: 'Imp.', width: 26, cents: (s) => sumOf(s.deductions, ['incomeTax']) },
   { label: 'XIII acumulado', width: 30, cents: (s) => sumOf(s.provisions, ['thirteenthAccrued']) },
   { label: 'XIV', width: 28, cents: (s) => sumOf(s.provisions, ['fourteenthAccrued']) },
@@ -99,7 +108,7 @@ export function buildRunPdf(run: Slip, slips: Slip[], bankOf: (s: Slip) => strin
       const rowH = 14;
       const drawRow = (cells: Array<string | number>, bold: boolean, h = rowH) => {
         let x = left;
-        doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(h > rowH ? 5.5 : 6);
+        doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(h > rowH ? 4.8 : 5.8);
         for (const i of cols) {
           const c = { ...RUN_COLUMNS[i], width: widthOf(i) };
           const v = cells[i];
