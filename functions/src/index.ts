@@ -115,6 +115,7 @@ export { auditLogJournalEntries, auditLogChartOfAccounts, auditLogAccountingPeri
 export { upsertPayrollEmployee, savePayrollNovelties } from './payroll/payroll-employee-callables';
 export { createPayrollRun, recalculatePayrollRun, approvePayrollRun, reversePayrollRun } from './payroll/payroll-run-callables';
 export { getPayslipPdf } from './payroll/payroll-pdf';
+export { getPayrollRunPdf } from './payroll/payroll-run-pdf';
 export { sendPayslipEmails } from './payroll/payroll-email';
 export { payPayrollRun, voidPayrollPayment } from './payroll/payroll-payment-callables';
 export {

@@ -95,3 +95,13 @@ estado) con **«Nuevo»** y, por fila, ver y anular.
   destinationAccount})`. Un asiento por pago (Debe sueldos por pagar / Haber caja o banco).
 
 Servidor: `payPayrollRun` guarda `paymentForm` (`cash|transfer|cheque|other`) y `destinationAccount` en el pago.
+
+## 5. Rol general impreso (2026-12-04)
+
+`getPayrollRunPdf({companyId, runId})` → `{base64, fileName}` (`payroll-run-pdf.ts`): la tabla de toda la nómina del mes
+con la fila de **Totales**, como el «Rol de Pago» del sistema actual: oficio horizontal, una hoja (los anchos se ajustan),
+encabezado con PERIODO, MES y FECHA (y BORRADOR o REVERSADO si aplica). Columnas: Colaborador, # Identificación,
+# Cuenta bancaria (de la ficha), Sueldo, Días, Sueldo neto, VH50, VH100, VH25, Comisión, Bono, Otros ingresos, Base
+imponible, XIII, XIV, Fondo reserva, Ingresos, IESS, Anticipo, Multa, Otros egresos, Imp. renta, Egresos, Cobrar, XIII
+acum., XIV acum., F. res. acum., Vacaciones, Aporte patronal. Sin préstamos. Se puede imprimir en borrador (para revisar).
+`runTable` (puro) arma filas y totales; probado en `payroll-run-pdf.test.ts`. Excel de la misma tabla: en cada app.
