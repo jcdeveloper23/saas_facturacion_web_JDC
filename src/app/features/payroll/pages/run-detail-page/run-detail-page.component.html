@@ -13,6 +13,11 @@
   </div>
   @if (run(); as r) {
     <div class="d-flex flex-wrap gap-2">
+      <button cButton color="secondary" variant="outline" size="sm" (click)="printRun()" [disabled]="printing()"
+              [title]="r.status === 'draft' ? 'Sale marcado BORRADOR; guarda antes los cambios para verlos' : ''">
+        @if (printing()) { <c-spinner size="sm" class="me-1"></c-spinner> } Imprimir rol general
+      </button>
+      <button cButton color="secondary" variant="outline" size="sm" (click)="exportExcel()" [disabled]="rows().length === 0">Excel</button>
       @if (r.status === 'draft') {
         <button cButton color="secondary" variant="outline" size="sm" (click)="showNovelties.set(true)">Novedades del mes</button>
         <button cButton color="secondary" variant="outline" size="sm" (click)="discard()" [disabled]="saving() || !hasChanges()">Descartar</button>

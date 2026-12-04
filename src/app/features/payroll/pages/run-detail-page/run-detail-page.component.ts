@@ -21,6 +21,7 @@ import { PayrollGroup } from '../../models/payroll-loans.models';
 import { PayrollService, payrollErrorMessage } from '../../services/payroll.service';
 import { PayrollLoansService } from '../../services/payroll-loans.service';
 import { RunActions } from './run-actions';
+import { exportRolCsv } from '../../components/rol/rol-export';
 
 /**
  * Rol Pago (NOMINA_ROL_PAGO.md §3): Periodo, Mes, Fecha, Grupo y «Generar
@@ -196,6 +197,29 @@ export class RunDetailPageComponent extends RunActions implements OnInit, OnDest
     } finally {
       this.saving.set(false);
     }
+  }
+
+  readonly printing = signal(false);
+
+  /** «Imprimir rol general»: el PDF del servidor (en borrador sale marcado BORRADOR). */
+  async printRun(): Promise<void> {
+    const r = this.run();
+    if (!r) return;
+    this.printing.set(true);
+    try {
+      await this.svc.downloadRunPdf(r.id);
+    } catch (err) {
+      this.notifications.error(payrollErrorMessage(err));
+    } finally {
+      this.printing.set(false);
+    }
+  }
+
+  /** «Excel»: lo que muestra la tabla (con el filtro de grupo) y la fila de totales. */
+  exportExcel(): void {
+    const r = this.run();
+    if (!r || !this.rows().length) return;
+    exportRolCsv(this.rows(), `rol-${r.period}${r.version > 1 ? '-v' + r.version : ''}`);
   }
 
   discard(): void { this.syncEdits(true); const r = this.run(); if (r) this.header.update((h) => ({ ...h, date: runDate(r) })); }

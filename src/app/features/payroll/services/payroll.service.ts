@@ -131,12 +131,20 @@ export class PayrollService {
 
   /** El PDF llega en base64 (sin URL pública, §5.5) y se descarga como archivo. */
   async downloadPayslipPdf(payslipId: string): Promise<void> {
-    const r = await this.call<{ base64: string; fileName: string }>('getPayslipPdf', { payslipId });
+    this.savePdf(await this.call<{ base64: string; fileName: string }>('getPayslipPdf', { payslipId }), 'rol.pdf');
+  }
+
+  /** Rol general del mes (toda la nómina con totales), en borrador o aprobado (NOMINA_ROL_PAGO.md §5). */
+  async downloadRunPdf(runId: string): Promise<void> {
+    this.savePdf(await this.call<{ base64: string; fileName: string }>('getPayrollRunPdf', { runId }), 'rol-general.pdf');
+  }
+
+  private savePdf(r: { base64: string; fileName: string }, fallback: string): void {
     const bytes = Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = r.fileName || 'rol.pdf';
+    a.download = r.fileName || fallback;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
