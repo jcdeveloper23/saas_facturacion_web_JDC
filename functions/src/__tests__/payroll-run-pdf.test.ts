@@ -14,8 +14,9 @@ it('tabla, orden por nombre y totales', () => {
   const { rows, totals } = runTable(slips, () => '2200112233');
   const col = (l: string) => RUN_COLUMNS.findIndex((c) => c.label === l);
   expect(rows[0][0]).toBe('GARCIA SANCHEZ ANGEL JEFFESON');
-  expect(rows[0][col('Ingresos')]).toBe(73175);
-  expect(rows[0][col('Egresos')]).toBe(28415);
+  // Como el sistema actual: los acumulados suman en ingresos y restan en egresos.
+  expect(rows[0][col('Ingresos')]).toBe(73175 + 4017);
+  expect(rows[0][col('Egresos')]).toBe(28415 + 4017);
   expect(totals[col('Cobrar')]).toBe(44760 + 30000 - 2835);
   expect(totals[col('Sueldo')]).toBe(78200);
 });
@@ -24,4 +25,17 @@ it('pdf', async () => {
     { razonSocial: 'Weconnect Corp Cia Ltda', ruc: '0190434990001' });
   expect(pdf.subarray(0, 4).toString()).toBe('%PDF');
   if (process.env.OUT) fs.writeFileSync(process.env.OUT, pdf);
+});
+
+it('García, octubre 2026, como el impreso del sistema actual: 924,34 − 476,74 = 447,60', () => {
+  const g = slip('GARCIA SANCHEZ ANGEL JEFFESON', 48200, {
+    taxableCents: 73175, netCents: 44760,
+    earnings: [L('salary', 48200), L('commission', 24975)],
+    deductions: [L('iessPersonal', 6915), L('advance', 20000), L('otherDeduction', 1500)],
+    provisions: [L('thirteenthAccrued', 6098), L('fourteenthAccrued', 4017), L('reserveFundIess', 6095), L('vacationAccrued', 3049)],
+  });
+  const { rows } = runTable([g], () => '380866017');
+  const v = (l: string) => rows[0][RUN_COLUMNS.findIndex((c) => c.label === l)];
+  expect([v('XIII'), v('Fondo reserva'), v('Vacaciones pagar'), v('Ingresos'), v('Egresos'), v('Cobrar')])
+    .toEqual([6098, 6095, 3049, 92434, 47674, 44760]);
 });

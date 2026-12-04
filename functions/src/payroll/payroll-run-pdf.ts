@@ -18,37 +18,46 @@ const allOf = (lines: any[] | undefined) => (lines ?? []).reduce((s: number, l: 
 
 export interface RunColumn { label: string; width: number; text?: (s: Slip, bank: string) => string; cents?: (s: Slip) => number }
 
+/**
+ * Como el sistema actual: lo acumulado (13.º, 14.º, fondos en el IESS) y la
+ * provisión de vacaciones suman en Ingresos y vuelven a restar en Egresos; el
+ * neto no cambia (García, oct. 2026: 924,34 − 476,74 = 447,60).
+ */
+const ACCRUED = ['thirteenthAccrued', 'fourteenthAccrued', 'reserveFundIess', 'vacationAccrued'];
+
 /** Las columnas, en el orden del sistema actual (sin préstamos: la empresa no los usa). */
 export const RUN_COLUMNS: RunColumn[] = [
-  { label: 'Colaborador', width: 108, text: (s) => String(s.employee?.name ?? '') },
-  { label: '# Identificación', width: 48, text: (s) => String(s.employee?.taxId ?? '') },
-  { label: '# Cuenta bancaria', width: 46, text: (_s, bank) => bank },
-  { label: 'Sueldo', width: 30, cents: (s) => Number(s.employee?.salaryCents ?? 0) },
-  { label: 'Días', width: 18, text: (s) => String(s.workedDays ?? '') },
-  { label: 'Sueldo neto', width: 30, cents: (s) => sumOf(s.earnings, ['salary']) },
-  { label: 'VH50', width: 30, cents: (s) => sumOf(s.earnings, ['overtime50']) },
-  { label: 'VH100', width: 30, cents: (s) => sumOf(s.earnings, ['overtime100', 'weekend']) },
-  { label: 'VH25', width: 30, cents: (s) => sumOf(s.earnings, ['nightShift']) },
-  { label: 'Comisión', width: 34, cents: (s) => sumOf(s.earnings, ['commission']) },
-  { label: 'Bono', width: 30, cents: (s) => sumOf(s.earnings, ['bonusTaxable', 'bonusNonTaxable']) },
-  { label: 'Otros ingr.', width: 30, cents: (s) => sumOf(s.earnings, ['otherIncome']) },
-  { label: 'Base imponible', width: 36, cents: (s) => Number(s.taxableCents ?? 0) },
-  { label: 'XIII', width: 30, cents: (s) => sumOf(s.earnings, ['thirteenthMonthly']) },
-  { label: 'XIV', width: 30, cents: (s) => sumOf(s.earnings, ['fourteenthMonthly']) },
-  { label: 'Fondo res.', width: 30, cents: (s) => sumOf(s.earnings, ['reserveFundMonthly']) },
-  { label: 'Ingresos', width: 36, cents: (s) => allOf(s.earnings) },
-  { label: 'IESS', width: 30, cents: (s) => sumOf(s.deductions, ['iessPersonal']) },
+  { label: 'Colaborador', width: 100, text: (s) => String(s.employee?.name ?? '') },
+  { label: '# Identificación', width: 44, text: (s) => String(s.employee?.taxId ?? '') },
+  { label: 'Correo', width: 70, text: (s) => String(s.employee?.email ?? '') },
+  { label: '# Cuenta bancaria', width: 42, text: (_s, bank) => bank },
+  { label: 'Sueldo', width: 32, cents: (s) => Number(s.employee?.salaryCents ?? 0) },
+  { label: 'Días', width: 16, text: (s) => String(s.workedDays ?? '') },
+  { label: 'Sueldo neto', width: 32, cents: (s) => sumOf(s.earnings, ['salary']) },
+  { label: 'VH25', width: 26, cents: (s) => sumOf(s.earnings, ['nightShift']) },
+  { label: 'VH50', width: 26, cents: (s) => sumOf(s.earnings, ['overtime50']) },
+  { label: 'VH100', width: 26, cents: (s) => sumOf(s.earnings, ['overtime100', 'weekend']) },
+  { label: 'Comisión', width: 30, cents: (s) => sumOf(s.earnings, ['commission']) },
+  { label: 'Bono', width: 26, cents: (s) => sumOf(s.earnings, ['bonusTaxable', 'bonusNonTaxable']) },
+  { label: 'Base imponible', width: 34, cents: (s) => Number(s.taxableCents ?? 0) },
+  { label: 'XIII', width: 28, cents: (s) => sumOf(s.earnings, ['thirteenthMonthly']) + sumOf(s.provisions, ['thirteenthAccrued']) },
+  { label: 'XIV', width: 28, cents: (s) => sumOf(s.earnings, ['fourteenthMonthly']) + sumOf(s.provisions, ['fourteenthAccrued']) },
+  { label: 'Fondo reserva', width: 30, cents: (s) => sumOf(s.earnings, ['reserveFundMonthly']) + sumOf(s.provisions, ['reserveFundIess']) },
+  { label: 'Vacaciones pagar', width: 30, cents: (s) => sumOf(s.provisions, ['vacationAccrued']) },
+  { label: 'Otros ingresos', width: 28, cents: (s) => sumOf(s.earnings, ['otherIncome']) },
+  { label: 'Ingresos', width: 34, cents: (s) => allOf(s.earnings) + sumOf(s.provisions, ACCRUED) },
+  { label: 'IESS', width: 28, cents: (s) => sumOf(s.deductions, ['iessPersonal']) },
   { label: 'Anticipo', width: 30, cents: (s) => sumOf(s.deductions, ['advance']) },
-  { label: 'Multa', width: 30, cents: (s) => sumOf(s.deductions, ['fine']) },
-  { label: 'Otros egr.', width: 30, cents: (s) => sumOf(s.deductions, ['otherDeduction']) },
-  { label: 'Imp. renta', width: 30, cents: (s) => sumOf(s.deductions, ['incomeTax']) },
-  { label: 'Egresos', width: 36, cents: (s) => allOf(s.deductions) },
-  { label: 'Cobrar', width: 38, cents: (s) => Number(s.netCents ?? 0) },
-  { label: 'XIII acum.', width: 30, cents: (s) => sumOf(s.provisions, ['thirteenthAccrued']) },
-  { label: 'XIV acum.', width: 30, cents: (s) => sumOf(s.provisions, ['fourteenthAccrued']) },
-  { label: 'F. res. acum.', width: 32, cents: (s) => sumOf(s.provisions, ['reserveFundIess']) },
-  { label: 'Vacac.', width: 30, cents: (s) => sumOf(s.provisions, ['vacationAccrued']) },
-  { label: 'Aporte patronal', width: 30, cents: (s) => sumOf(s.employerCosts, ['iessEmployer', 'iece', 'secap', 'iessPersonalAssumed']) },
+  { label: 'Multa', width: 24, cents: (s) => sumOf(s.deductions, ['fine']) },
+  { label: 'Otro egreso', width: 28, cents: (s) => sumOf(s.deductions, ['otherDeduction']) },
+  { label: 'Imp.', width: 26, cents: (s) => sumOf(s.deductions, ['incomeTax']) },
+  { label: 'XIII acumulado', width: 30, cents: (s) => sumOf(s.provisions, ['thirteenthAccrued']) },
+  { label: 'XIV', width: 28, cents: (s) => sumOf(s.provisions, ['fourteenthAccrued']) },
+  { label: 'Fon. res.', width: 28, cents: (s) => sumOf(s.provisions, ['reserveFundIess']) },
+  { label: 'Vacaciones', width: 30, cents: (s) => sumOf(s.provisions, ['vacationAccrued']) },
+  { label: 'Egresos', width: 34, cents: (s) => allOf(s.deductions) + sumOf(s.provisions, ACCRUED) },
+  { label: 'Cobrar', width: 34, cents: (s) => Number(s.netCents ?? 0) },
+  { label: 'Aporte patronal', width: 32, cents: (s) => sumOf(s.employerCosts, ['iessEmployer', 'iece', 'secap', 'iessPersonalAssumed']) },
 ];
 
 /** Las filas y los totales (puro, para probar sin PDF). */
