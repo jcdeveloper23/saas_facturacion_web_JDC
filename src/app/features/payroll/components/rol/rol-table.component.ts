@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { money } from '../../models/payroll.models';
 import { ROL_COLUMNS, RolColumn } from './rol-columns';
 import { RolRow, RowEdits } from './rol-row.logic';
+import { DragScrollDirective } from '../drag-scroll.directive';
 
 /**
  * La tabla ancha del Rol Pago: desplazamiento horizontal, primera columna
@@ -13,9 +14,9 @@ import { RolRow, RowEdits } from './rol-row.logic';
 @Component({
   selector: 'app-payroll-rol-table',
   standalone: true,
-  imports: [FormsModule],
+  imports: [DragScrollDirective, FormsModule],
   styles: [`
-    .rol-scroll { overflow-x: auto; max-height: 60vh; }
+    .rol-scroll { overflow: auto; max-height: 60vh; scrollbar-gutter: stable; }
     .rol-table { font-size: .8rem; white-space: nowrap; border-collapse: separate; border-spacing: 0; }
     .rol-table th, .rol-table td { padding: .25rem .4rem; border-bottom: 1px solid var(--cui-border-color, #dee2e6); }
     .rol-table thead th { position: sticky; top: 0; z-index: 2; background: var(--cui-tertiary-bg, #f8f9fa); }
@@ -28,7 +29,7 @@ import { RolRow, RowEdits } from './rol-row.logic';
     .edit-col { color: var(--cui-primary, #321fdb); }
   `],
   template: `
-<div class="rol-scroll border rounded">
+<div class="rol-scroll border rounded" appDragScroll>
   <table class="rol-table">
     <thead>
       <tr>
