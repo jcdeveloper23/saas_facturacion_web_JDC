@@ -319,7 +319,7 @@ function currentYears(now = new Date()): number[] {
 const numberKey = (creditNote: boolean, full: string) => `${creditNote ? 'creditNote' : 'invoice'}|${full}`;
 
 /** Caller autorizado: super_admin, o channel_admin del canal mi-buseta. */
-function requireMiBusetaCaller(request: CallableRequest<unknown>): Caller {
+export function requireMiBusetaCaller(request: CallableRequest<unknown>): Caller {
   const caller = readCaller(request);
   if (isSuperAdmin(caller)) return caller;
   if (isChannelAdmin(caller) && caller.channelId === MI_BUSETA_CHANNEL) return caller;
