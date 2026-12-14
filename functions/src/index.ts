@@ -94,6 +94,8 @@ export { refundAdvance } from './accounting/advances/advance-refund-callables';
 export { registerCashVoucher, voidCashVoucher, collectInvoicePayment } from './accounting/cash-vouchers/cash-voucher-callables';
 // Corregir fecha, referencia y notas de un cobro o pago (2026-11-16).
 export { editPaymentDetails } from './accounting/payments/edit-payment-callables';
+// Quitar el cobro de una factura: vuelve a Cuentas por cobrar (2026-12-14).
+export { removeInvoicePayment } from './accounting/payments/remove-payment-callables';
 export { generateJournalEntryFromCreditNote }   from './accounting/generate-journal-entry-from-credit-note';
 export { generateJournalEntryFromDebitNote }    from './accounting/generate-journal-entry-from-debit-note';
 export { generateReversalFromInvoice, generateReversalFromDebitNote, generateReversalFromRetention, generateReversalFromPurchase, generateReversalFromReceivedRetention } from './accounting/generate-reversal-entry';

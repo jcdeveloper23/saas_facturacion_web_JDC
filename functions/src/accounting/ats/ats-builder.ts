@@ -121,6 +121,11 @@ export interface AtsBuildInput {
   receivedRetentions?: RawDoc[];
   /** Sin la línea informativa 332 en las compras sin retención de renta. */
   excluirInformativa332?: boolean;
+  /**
+   * `isCompany` de las fichas de personas (por id) de los proveedores con
+   * pasaporte y los clientes del exterior: decide tipoProv / tipoCliente.
+   */
+  personaIsCompany?: Record<string, boolean>;
 }
 
 export interface AtsBuildResult {
@@ -220,6 +225,25 @@ export function sanitizeRazonSocial(name: string): string {
     .replace(/\s+/g, ' ')
     .trim();
   return s.slice(0, 500);
+}
+
+/** Palabras de un nombre que delatan una sociedad (Inc., Ltda., S.A.…). */
+const SOCIEDAD_RE = /\b(INC|LLC|LLP|LTD|LTDA|LIMITED|CORP|CORPORATION|COMPANY|CIA|S ?A|S ?A ?S|SAC|SRL|S DE R ?L|GMBH|PLC|AG|BV|NV|SPA|SL)\b/i;
+
+/**
+ * tipoProv / tipoCliente, tabla 14 (ficha p. 80): 01 persona natural, 02
+ * sociedad. Solo con pasaporte o identificación del exterior (03 en compras,
+ * 06 en ventas; ficha pp. 15 y 34). Manda la ficha de la persona si dice que es
+ * empresa; si no, el nombre (Apple Inc. → 02); si no, persona natural.
+ */
+export function tipoSujeto(name: unknown, isCompany?: boolean): '01' | '02' {
+  if (isCompany === true) return '02';
+  return SOCIEDAD_RE.test(sanitizeRazonSocial(String(name ?? ''))) ? '02' : '01';
+}
+
+/** denoProv / denoCli: el nombre limpio para el XSD; sin nombre, la identificación. */
+export function denominacion(name: unknown, id: string): string {
+  return sanitizeRazonSocial(String(name ?? '')) || sanitizeRazonSocial(id) || 'SIN NOMBRE';
 }
 
 /** «001-001-000000123» → partes. Si no tiene ese formato, null. */
@@ -432,6 +456,8 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
   // ── VENTAS: agregadas por cliente + tipo de comprobante + tipo de emisión ──
   interface VentaAgg {
     tpIdCliente: string; idCliente: string; tipoComprobante: string; tipoEmision: string;
+    /** Para tipoCliente / denoCli (06): nombre y ficha del cliente. */
+    nombre: string; personaId: string;
     noObj: number; zero: number; grav: number; iva: number; n: number; formasPago: Set<string>;
     /** Retenido por el cliente en el periodo (centavos). */
     retIva: number; retRenta: number;
@@ -451,6 +477,7 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
     const key = `${tpId}|${idCliente}|${tipoComp}|${emision}`;
     const cur = ventas.get(key) ?? {
       tpIdCliente: tpId, idCliente, tipoComprobante: tipoComp, tipoEmision: emision,
+      nombre: String(d['customerName'] ?? ''), personaId: String(d['customerId'] ?? ''),
       noObj: 0, zero: 0, grav: 0, iva: 0, n: 0, formasPago: new Set<string>(), retIva: 0, retRenta: 0,
     };
     // En el detalle los valores van siempre positivos (ficha p. 4); la NC resta en los totales.
@@ -541,6 +568,7 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
     if (!cur) {
       cur = {
         tpIdCliente: tpId, idCliente, tipoComprobante: tipoComp, tipoEmision: emision,
+        nombre: String(r['customerName'] ?? ''), personaId: String(r['customerId'] ?? ''),
         noObj: 0, zero: 0, grav: 0, iva: 0, n: 0, formasPago: new Set<string>(), retIva: 0, retRenta: 0,
       };
       ventas.set(key, cur);
@@ -630,8 +658,13 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
       addEl(d, 'tpIdProv', tpId);                     // tabla 2 (p. 71)
       addEl(d, 'idProv', idProv);
       addEl(d, 'tipoComprobante', tipoComp);          // tabla 4 (pp. 79-80)
-      // TODO(ATS): tipoProv y denoProv solo para tpIdProv 03 (ficha p. 15): el
-      // modelo de compra no distingue persona natural de sociedad.
+      // Pasaporte o exterior (03): tipo de proveedor y razón social (ficha p. 15).
+      // El DIMM los exige desde mayo de 2016.
+      if (tpId === '03') {
+        const isCompany = input.personaIsCompany?.[String(p['supplierId'] ?? '')];
+        addEl(d, 'tipoProv', tipoSujeto(p['supplierName'], isCompany));
+        addEl(d, 'denoProv', denominacion(p['supplierName'], idProv));
+      }
       addEl(d, 'parteRel', 'NO');                     // ficha p. 15; partes relacionadas: revisar a mano
       addEl(d, 'fechaRegistro', fmtDateEc(p['date']));
       addEl(d, 'establecimiento', establecimiento);
@@ -778,6 +811,11 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
       addEl(d, 'idCliente', v.idCliente);
       // parteRelVtas (así se llama en el XSD): solo con 04, 05 y 06 (ficha p. 34).
       if (v.tpIdCliente !== '07') addEl(d, 'parteRelVtas', 'NO');
+      // Pasaporte o exterior (06): tipo de cliente y razón social (ficha p. 34).
+      if (v.tpIdCliente === '06') {
+        addEl(d, 'tipoCliente', tipoSujeto(v.nombre, input.personaIsCompany?.[v.personaId]));
+        addEl(d, 'denoCli', denominacion(v.nombre, v.idCliente));
+      }
       addEl(d, 'tipoComprobante', v.tipoComprobante);
       addEl(d, 'tipoEmision', v.tipoEmision);
       addEl(d, 'numeroComprobantes', v.n);

@@ -2,7 +2,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import JSZip from 'jszip';
 import { requireCompanyRole } from '../../utils/callable-auth';
-import { atsPeriod, buildAts, AtsExcelData, AtsSummary, RawDoc } from './ats-builder';
+import { atsPeriod, buildAts, AtsExcelData, AtsSummary, RawDoc, tpIdCliente, tpIdProv } from './ats-builder';
 
 export type { AtsCompraRow, AtsVentaRow, AtsVentaEstabRow, AtsAnuladoRow, AtsExcelData, AtsSummary } from './ats-builder';
 
@@ -104,6 +104,23 @@ export const generateAts = onCall<GenerateAtsInput>(
       .filter((c) => /^\d{3}$/.test(c) && c !== '000');
     const defaultEstablishment = String(company?.['sri']?.['establishment'] ?? '').trim().padStart(3, '0');
 
+    // Proveedores con pasaporte (03) y clientes del exterior (06): su ficha dice
+    // si son sociedad (tipoProv / tipoCliente, tabla 14). Solo esas fichas.
+    const personaIds = new Set<string>();
+    for (const p of purchases) {
+      if (p['supplierId'] && tpIdProv(p['supplierTaxIdType'], p['supplierRuc']) === '03') personaIds.add(String(p['supplierId']));
+    }
+    for (const d of [...data(invoicesSnap), ...data(receivedRetentionsSnap)]) {
+      if (d['customerId'] && tpIdCliente(d['customerTaxId'], d['customerTaxIdType'], d['customerTaxIdCode']) === '06') {
+        personaIds.add(String(d['customerId']));
+      }
+    }
+    const personaIsCompany: Record<string, boolean> = {};
+    await Promise.all([...personaIds].map(async (id) => {
+      const snap = await col('personas').doc(id).get();
+      if (snap.exists) personaIsCompany[id] = snap.data()?.['isCompany'] === true;
+    }));
+
     const built = buildAts({
       companyRuc, companyName, year, month, semestre,
       establishmentCodes, defaultEstablishment,
@@ -116,6 +133,7 @@ export const generateAts = onCall<GenerateAtsInput>(
       voidedRetentions: data(voidedRetentionsSnap),
       receivedRetentions: data(receivedRetentionsSnap),
       excluirInformativa332,
+      personaIsCompany,
     });
 
     // Sin datos personales en los logs: solo cuentas.

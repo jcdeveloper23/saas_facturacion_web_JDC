@@ -9,7 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   atsPeriod, buildAts, buildAnuladosRows, fmtDateEc, money, sanitizeRazonSocial,
-  saleBases, purchaseBases, tipoEmision, tpIdCliente, tpIdProv, AtsBuildInput,
+  saleBases, purchaseBases, tipoEmision, tipoSujeto, tpIdCliente, tpIdProv, AtsBuildInput,
 } from '../accounting/ats/ats-builder';
 
 const XSD = path.resolve(__dirname, '../accounting/ats/ats.xsd');
@@ -268,6 +268,41 @@ describe('buildAts', () => {
     expect(r.summary.ventas.facturas).toBe(1);
   });
 
+  it('tipoSujeto (tabla 14): la ficha manda; si no, el nombre; si no, persona natural', () => {
+    expect(tipoSujeto('Apple Inc.')).toBe('02');
+    expect(tipoSujeto('Constructora Andes Cía. Ltda.')).toBe('02');
+    expect(tipoSujeto('Juan Pérez')).toBe('01');
+    expect(tipoSujeto('Juan Pérez', true)).toBe('02');
+  });
+
+  it('proveedor con pasaporte (03): tipoProv y denoProv (DIMM, desde mayo 2016)', () => {
+    const r = buildAts(base({
+      purchases: [
+        compra({ sriDocumentType: '03', supplierRuc: '942404110', supplierTaxIdType: '06', supplierName: 'Apple Inc.' }),
+        compra({ id: 'p2', sriDocumentType: '03', supplierRuc: '770493581', supplierTaxIdType: '06',
+          supplierName: 'Ana Gómez', supplierId: 'per1' }),
+        compra({ id: 'p3' }),
+      ],
+      personaIsCompany: { per1: false },
+    }));
+    expect(tag(r.xml, 'tpIdProv')).toEqual(['03', '03', '01']);
+    expect(tag(r.xml, 'tipoProv')).toEqual(['02', '01']);
+    expect(tag(r.xml, 'denoProv')).toEqual(['Apple Inc', 'Ana Gomez']);
+  });
+
+  it('cliente del exterior (06): tipoCliente y denoCli', () => {
+    const r = buildAts(base({
+      invoices: [
+        factura({ customerTaxId: 'CBS130527PE0', customerTaxIdType: 'EXTERIOR', customerName: 'CBS Servicios S.A. de C.V.' }),
+        factura({ customerTaxId: '9003274295', customerTaxIdType: 'PASAPORTE', customerName: 'Pedro Ruiz', customerId: 'c9' }),
+      ],
+      personaIsCompany: { c9: true },
+    }));
+    expect(tag(r.xml, 'tpIdCliente')).toEqual(['06', '06']);
+    expect(tag(r.xml, 'tipoCliente')).toEqual(['02', '02']);
+    expect(tag(r.xml, 'denoCli')).toEqual(['CBS Servicios S A de C V', 'Pedro Ruiz']);
+  });
+
   it('consumidor final sin parteRelVtas', () => {
     const r = buildAts(base({ invoices: [factura({ customerTaxId: '9999999999999', customerTaxIdType: 'RUC' })] }));
     expect(tag(r.xml, 'tpIdCliente')).toEqual(['07']);
@@ -373,6 +408,14 @@ describe('XSD oficial del SRI (xmllint)', () => {
       ],
     }));
     expect(tag(r.xml, 'valorRetIva')).toEqual(['10.50', '0.00']);
+    expect(validate(r.xml)).toBe('');
+  });
+
+  itXsd('pasaporte en compras y exterior en ventas cumplen el esquema', () => {
+    const r = buildAts(base({
+      invoices: [factura({ customerTaxId: 'CBS130527PE0', customerTaxIdType: 'EXTERIOR', customerName: 'CBS S.A.' })],
+      purchases: [compra({ sriDocumentType: '03', supplierRuc: '942404110', supplierTaxIdType: '06', supplierName: 'Apple Inc.' })],
+    }));
     expect(validate(r.xml)).toBe('');
   });
 
