@@ -28,3 +28,16 @@ describe('quitar el cobro de una factura', () => {
     expect(reversalDateFor(2025, now).toISOString()).toBe('2025-12-31T17:00:00.000Z');
   });
 });
+
+import { directPaymentEntryId } from '../accounting/payments/void-invoice-payment';
+
+describe('al anular una factura cobrada (2026-12-14)', () => {
+  it('reversa solo el cobro directo', () => {
+    expect(directPaymentEntryId({ isPaid: true, paymentEntryId: 'e1' })).toBe('e1');
+    expect(directPaymentEntryId({ isPaid: true, paidBy: 'cashVoucher', paymentEntryId: 'v1' })).toBe('');
+    expect(directPaymentEntryId({ isPaid: true, paidBy: 'advances', paymentEntryId: 'a1' })).toBe('');
+    expect(directPaymentEntryId({ isCreditNote: true, paymentEntryId: 'e1' })).toBe('');
+    expect(directPaymentEntryId({ isPaid: false })).toBe('');
+    expect(directPaymentEntryId({ paymentEntryId: 'x/y' })).toBe('');
+  });
+});

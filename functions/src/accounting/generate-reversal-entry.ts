@@ -1,6 +1,7 @@
 import { onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import * as admin from 'firebase-admin';
 import { closedPeriodReversalError } from './utils/closed-period';
+import { reverseVoidedInvoicePayment } from './payments/void-invoice-payment';
 
 // ─── Reversa automática de asientos contables al anular documentos ────────────
 //
@@ -205,6 +206,16 @@ export const generateReversalFromInvoice = onDocumentUpdated(
       before, after,
       isCredit
     );
+
+    // Y su cobro directo, si lo tenía (2026-12-14): antes quedaba sumando en la caja.
+    if (!before.isVoid && after.isVoid) {
+      try {
+        const rev = await reverseVoidedInvoicePayment(companyId, invoiceId, after as any);
+        if (rev) console.log(`[generateReversalFromInvoice] Cobro reversado: ${rev} (${invoiceId})`);
+      } catch (err) {
+        console.error('[generateReversalFromInvoice] No se pudo reversar el cobro:', invoiceId, err);
+      }
+    }
   }
 );
 
