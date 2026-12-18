@@ -95,7 +95,7 @@ export { registerCashVoucher, voidCashVoucher, collectInvoicePayment } from './a
 // Corregir fecha, referencia y notas de un cobro o pago (2026-11-16).
 export { editPaymentDetails } from './accounting/payments/edit-payment-callables';
 // Quitar el cobro de una factura: vuelve a Cuentas por cobrar (2026-12-14).
-export { removeInvoicePayment } from './accounting/payments/remove-payment-callables';
+export { removeInvoicePayment, removePurchasePayment } from './accounting/payments/remove-payment-callables';
 export { generateJournalEntryFromCreditNote }   from './accounting/generate-journal-entry-from-credit-note';
 export { generateJournalEntryFromDebitNote }    from './accounting/generate-journal-entry-from-debit-note';
 export { generateReversalFromInvoice, generateReversalFromDebitNote, generateReversalFromRetention, generateReversalFromPurchase, generateReversalFromReceivedRetention } from './accounting/generate-reversal-entry';
@@ -104,6 +104,10 @@ export { generateJournalEntryFromInvoicePayment }  from './accounting/generate-j
 export { generateJournalEntryFromPurchasePayment } from './accounting/generate-journal-entry-from-purchase-payment';
 export { regenerateJournalEntry }               from './accounting/regenerate-journal-entry';
 export { redoPurchaseEntry }                    from './accounting/redo-purchase-entry';
+// Cambiar la cuenta de gasto de las líneas de una compra recibida (2026-12-18).
+export { updatePurchaseLineAccounts }           from './accounting/purchase-line-accounts';
+// Reclasificar una línea de cualquier asiento a otra cuenta, con un ajuste (2026-12-18).
+export { reclassifyJournalEntry }               from './accounting/reclassify-entry';
 export { voidReceivedPurchase }                 from './accounting/void-received-purchase';
 export { deleteCancelledPurchase }              from './accounting/delete-cancelled-purchase';
 export { backfillNotRequiredInvoices }          from './accounting/backfill-not-required-invoices';

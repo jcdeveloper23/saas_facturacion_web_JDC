@@ -76,10 +76,12 @@ describe('buildPurchaseEntryLines', () => {
     expect(chosenExpenseCodes(compra, products)).toEqual(['5.2.01.010', '5.2.01.014']);
   });
 
-  it('un artículo con stock nunca usa la cuenta de gasto de la línea', () => {
+  it('un artículo con stock usa la cuenta elegida en la línea (2026-12-18; antes la ignoraba)', () => {
     const compra = { lines: [{ productId: 'art', qty: 1, unitCost: 5, subtotal: 5, expenseAccountCode: '5.2.01.010' }], subtotal: 5 };
-    expect(buildPurchaseEntryLines(compra, products, accounts, new Map())[0].accountCode).toBe('1.1.03.001');
-    expect(chosenExpenseCodes(compra, products)).toEqual([]);
+    expect(buildPurchaseEntryLines(compra, products, accounts, new Map())[0].accountCode).toBe('5.2.01.010');
+    expect(chosenExpenseCodes(compra, products)).toEqual(['5.2.01.010']);
+    const sinCuenta = { lines: [{ productId: 'art', qty: 1, unitCost: 5, subtotal: 5 }], subtotal: 5 };
+    expect(buildPurchaseEntryLines(sinCuenta, products, accounts, new Map())[0].accountCode).toBe('1.1.03.001');
   });
 
   it('los centavos del redondeo por línea van al mayor débito y el asiento cuadra', () => {
@@ -149,6 +151,15 @@ describe('la cuenta del artículo (2026-10-07)', () => {
       ['2.1.01.001', 'Cuentas por Pagar Proveedores', 0],
     ]);
     expect(cuadra(r)).toBe(true);
+  });
+
+  it('inventario con cuenta elegida en la línea: manda la de la línea (2026-12-18)', () => {
+    const r = buildPurchaseEntryLines({
+      fullNumber: 'C-1b', lines: [
+        { productId: 'casco', qty: 2, unitCost: 10, subtotal: 20, expenseAccountCode: '5.9.9' },
+      ], subtotal: 20, totalTax: 0,
+    }, conCuenta, accounts, nombres);
+    expect(r[0]).toMatchObject({ accountCode: '5.9.9', accountName: 'Otra', debit: 20 });
   });
 
   it('gasto: manda la cuenta de la línea; si no eligió, la del artículo', () => {

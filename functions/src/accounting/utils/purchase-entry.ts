@@ -102,13 +102,15 @@ export function isInventoryLine(line: Record<string, any>, products: Map<string,
 }
 
 /**
- * La cuenta propia de la línea, o '' para la del mapeo. Inventario: la del
- * artículo. Gasto: la que eligió la línea y, si no eligió, la del artículo.
+ * La cuenta propia de la línea, o '' para la del mapeo: la que eligió la línea
+ * y, si no eligió, la del artículo. Desde el 2026-12-18 también en las de
+ * inventario (pedido del usuario: elegir la cuenta en cualquier línea); antes
+ * esas usaban siempre la del artículo. El stock no cambia: lo suma
+ * onPurchaseReceive igual.
  */
 export function lineAccountCode(line: Record<string, any>, products: Map<string, ProductKind>): string {
   const p = line?.productId ? products.get(String(line.productId)) : undefined;
   const delArticulo = typeof p?.purchaseAccountCode === 'string' ? p.purchaseAccountCode.trim() : '';
-  if (isInventoryLine(line, products)) return delArticulo;
   const deLaLinea = typeof line?.expenseAccountCode === 'string' ? line.expenseAccountCode.trim() : '';
   return deLaLinea || delArticulo;
 }

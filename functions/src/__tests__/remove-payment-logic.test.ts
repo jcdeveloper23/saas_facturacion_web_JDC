@@ -1,4 +1,4 @@
-import { removePaymentProblem, reversalDateFor, unpaidInvoicePatch } from '../accounting/payments/remove-payment-logic';
+import { removePaymentProblem, reversalDateFor, unpaidPatch } from '../accounting/payments/remove-payment-logic';
 
 describe('quitar el cobro de una factura', () => {
   it('solo el cobro directo de una factura viva', () => {
@@ -15,9 +15,9 @@ describe('quitar el cobro de una factura', () => {
   });
 
   it('la deja por cobrar: «Marcar pagada» vuelve a issued, cobrar al emitir no cambia el estado', () => {
-    const paid = unpaidInvoicePatch({ status: 'paid', isPaid: true });
+    const paid = unpaidPatch({ status: 'paid', isPaid: true });
     expect(paid).toMatchObject({ isPaid: false, status: 'issued', paidAt: null, paymentEntryId: null, paymentBankAccountId: null });
-    const atIssue = unpaidInvoicePatch({ status: 'issued', isPaid: true });
+    const atIssue = unpaidPatch({ status: 'issued', isPaid: true });
     expect(atIssue.isPaid).toBe(false);
     expect('status' in atIssue).toBe(false);
   });
@@ -39,5 +39,29 @@ describe('al anular una factura cobrada (2026-12-14)', () => {
     expect(directPaymentEntryId({ isCreditNote: true, paymentEntryId: 'e1' })).toBe('');
     expect(directPaymentEntryId({ isPaid: false })).toBe('');
     expect(directPaymentEntryId({ paymentEntryId: 'x/y' })).toBe('');
+  });
+});
+
+import { readPaymentMethodCode } from '../accounting/payments/remove-payment-logic';
+
+describe('quitar el pago de una compra (2026-12-18)', () => {
+  it('mismos límites que en facturas', () => {
+    expect(removePaymentProblem(undefined, 'purchase')).toMatch(/compra ya no existe/);
+    expect(removePaymentProblem({ status: 'cancelled', isPaid: true }, 'purchase')).toMatch(/compra está anulada/);
+    expect(removePaymentProblem({ status: 'received', isPaid: false }, 'purchase')).toMatch(/no está pagada/);
+    expect(removePaymentProblem({ isPaid: true, paidBy: 'cashVoucher' }, 'purchase')).toMatch(/comprobante/);
+    expect(removePaymentProblem({ isPaid: true, paidBy: 'advances' }, 'purchase')).toMatch(/cruce/);
+    expect(removePaymentProblem({ isPaid: true, status: 'paid' }, 'purchase')).toBeNull();
+  });
+
+  it('vuelve a received, sin pago', () => {
+    expect(unpaidPatch({ status: 'paid', isPaid: true }, 'purchase'))
+      .toMatchObject({ isPaid: false, status: 'received', paymentEntryId: null, paymentBankAccountId: null });
+  });
+
+  it('la forma de pago nueva tiene que ser del SRI', () => {
+    expect(readPaymentMethodCode(undefined)).toBe('');
+    expect(readPaymentMethodCode('20')).toBe('20');
+    expect(readPaymentMethodCode('99')).toBeNull();
   });
 });

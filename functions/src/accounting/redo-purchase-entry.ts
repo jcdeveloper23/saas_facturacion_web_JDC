@@ -51,7 +51,18 @@ export const redoPurchaseEntry = onCall(async (request) => {
   if (!companyId || typeof companyId !== 'string') throw new HttpsError('invalid-argument', 'companyId es requerido.');
   if (!purchaseId || typeof purchaseId !== 'string') throw new HttpsError('invalid-argument', 'purchaseId es requerido.');
   requireCompanyRole(request, companyId, ['admin', 'accountant']);
+  return redoPurchaseEntryInternal(companyId, purchaseId, request.auth?.uid ?? 'system');
+});
 
+/**
+ * Rehace el asiento de la compra; lo usan la callable y el cambio de cuentas
+ * de las líneas (purchase-line-accounts.ts, 2026-12-18). Lanza HttpsError.
+ */
+export async function redoPurchaseEntryInternal(
+  companyId: string,
+  purchaseId: string,
+  uid: string,
+): Promise<{ changed: boolean; entryId: string | undefined; reversalEntryId: string | null }> {
   const db = admin.firestore();
   const purchaseRef = db.doc(`companies/${companyId}/purchases/${purchaseId}`);
   const snap = await purchaseRef.get();
@@ -93,7 +104,6 @@ export const redoPurchaseEntry = onCall(async (request) => {
   const reconciledRef = db.doc(`companies/${companyId}/bank_reconciled_entries/${oldId}`);
   const reversalRef = db.collection(`companies/${companyId}/journal_entries`).doc();
   const newRef = db.collection(`companies/${companyId}/journal_entries`).doc();
-  const uid = request.auth?.uid ?? 'system';
   const ref = purchase.fullNumber ?? purchaseId;
 
   await db.runTransaction(async (tx) => {
@@ -128,7 +138,11 @@ export const redoPurchaseEntry = onCall(async (request) => {
     const totalCredit = round2(lines.reduce((s, l) => s + l.credit, 0));
     tx.set(reversalRef, {
       number:      reversalNumber,
-      date:        now,
+      // Con la fecha del asiento que corrige (2026-12-18), no la de hoy: así el
+      // viejo y su reversa se anulan en el mismo mes y un estado de resultados
+      // de ese mes no muestra el valor en las dos cuentas. Mismo ejercicio
+      // (abierto: se miró arriba).
+      date:        old.date ?? now,
       description: `[REVERSA] ${old.description ?? ''} — Asiento rehecho de la compra ${ref}`,
       periodId:    old.periodId,
       periodYear:  old.periodYear,
@@ -167,4 +181,4 @@ export const redoPurchaseEntry = onCall(async (request) => {
 
   logger.info('[redoPurchaseEntry] Asiento rehecho', { companyId, purchaseId, oldId, reversal: reversalRef.id, nuevo: newRef.id });
   return { changed: true, entryId: newRef.id, reversalEntryId: reversalRef.id };
-});
+}
