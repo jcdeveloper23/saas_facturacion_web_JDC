@@ -32,8 +32,17 @@ export interface SriAuthorizationResult {
   estado: string;
   numeroAutorizacion: string;
   fechaAutorizacion: string;
-  /** El primer mensaje del SRI, si trae (sirve para explicar un rechazo). */
+  /**
+   * El primer mensaje del SRI, si trae (sirve para explicar un rechazo), con
+   * su `informacionAdicional` entre paréntesis: ahí viene el porqué de verdad.
+   */
   mensaje: string;
+  /**
+   * El SRI no deja consultar el comprobante por su fecha de emisión (mensaje
+   * 80 «fuera del rango»): no dice nada de si está autorizado. Desde finales
+   * de 2026 solo responde por el mes en curso y los dos anteriores.
+   */
+  outOfRange: boolean;
   /**
    * La autorización como documento XML propio —`<autorizacion>` con el
    * comprobante en CDATA—, igual a lo que se descarga del portal del SRI. Vacío
@@ -54,7 +63,7 @@ const textoHijo = (e: any, n: string) => (hijo(e, n)?.textContent ?? '').trim();
  */
 export function parseSriAuthorizationResponse(soap: string): SriAuthorizationResult {
   const vacio: SriAuthorizationResult = {
-    found: false, estado: '', numeroAutorizacion: '', fechaAutorizacion: '', mensaje: '', authorizedXml: '',
+    found: false, estado: '', numeroAutorizacion: '', fechaAutorizacion: '', mensaje: '', outOfRange: false, authorizedXml: '',
   };
   let raiz: any;
   try {
@@ -71,9 +80,14 @@ export function parseSriAuthorizationResponse(soap: string): SriAuthorizationRes
   const fecha = textoHijo(elegida, 'fechaAutorizacion');
   const ambiente = textoHijo(elegida, 'ambiente');
   const comprobante = (hijo(elegida, 'comprobante')?.textContent ?? '').trim();
-  // El SRI anida `<mensajes><mensaje><identificador/><mensaje>texto</mensaje>…`:
-  // el texto es el `mensaje` que ya no tiene hijos.
-  const mensaje = (descendientes(elegida).find((e) => e.localName === 'mensaje' && hijos(e).length === 0)?.textContent ?? '').trim();
+  // El SRI anida `<mensajes><mensaje><identificador/><mensaje>texto</mensaje>
+  // <informacionAdicional/>…`: el texto es el `mensaje` que ya no tiene hijos.
+  const envoltorio = descendientes(elegida).find((e) => e.localName === 'mensaje' && hijos(e).length > 0);
+  const texto = (descendientes(elegida).find((e) => e.localName === 'mensaje' && hijos(e).length === 0)?.textContent ?? '').trim();
+  const identificador = envoltorio ? textoHijo(envoltorio, 'identificador') : '';
+  const adicional = envoltorio ? textoHijo(envoltorio, 'informacionAdicional') : '';
+  const mensaje = adicional && texto ? `${texto} (${adicional})` : texto || adicional;
+  const outOfRange = estado !== 'AUTORIZADO' && isOutOfRangeMessage(identificador, adicional);
 
   // CDATA no admite `]]>` dentro: se parte, como se hace siempre.
   const cdata = comprobante.split(']]>').join(']]]]><![CDATA[>');
@@ -88,8 +102,16 @@ export function parseSriAuthorizationResponse(soap: string): SriAuthorizationRes
       '</autorizacion>\n'
     : '';
 
-  return { found: true, estado, numeroAutorizacion: numero, fechaAutorizacion: fecha, mensaje, authorizedXml };
+  return { found: true, estado, numeroAutorizacion: numero, fechaAutorizacion: fecha, mensaje, outOfRange, authorizedXml };
 }
+
+/**
+ * El SRI ya no deja consultar el comprobante por su fecha de emisión, no
+ * porque la clave esté mal: identificador 80 («ERROR EN LA ESTRUCTURA DE LA
+ * CLAVE DE ACCESO») con «fuera del rango» en la información adicional.
+ */
+export const isOutOfRangeMessage = (identificador: string, informacionAdicional: string): boolean =>
+  identificador === '80' && /fuera del rango/i.test(informacionAdicional);
 
 /**
  * Conexión nueva en cada consulta. Desde Node 20 el agente reutiliza sockets

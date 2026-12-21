@@ -386,8 +386,15 @@ export function buildImportedInvoiceDoc(d: SriDocument, opts: {
   fileName: string;
   customerId: string | null;
   productIdsBySku: Record<string, string>;
+  /**
+   * Quién da fe de la autorización: el SRI (por defecto) o, cuando el SRI ya
+   * no deja consultar el comprobante por su fecha, la firma electrónica de la
+   * empresa más la autorización que trae el XML (`comprobante-signature.ts`).
+   */
+  verification?: { by: 'sri' } | { by: 'signature'; certThumbprint: string; signer: string };
 }): Record<string, unknown> {
   const fecha = ecuadorNoon(d.issueDate);
+  const porFirma = opts.verification?.by === 'signature' ? opts.verification : null;
   const tipo = taxIdTypeFromSri(d.buyerIdType, d.buyerId);
 
   const lineas = d.lines.map((l) => {
@@ -471,7 +478,9 @@ export function buildImportedInvoiceDoc(d: SriDocument, opts: {
     authorizationNumber: d.authorizationNumber,
     authorizedAt: d.authorizedAt,
     authorizationVerified: true,
-    verifiedWithSri: true,
+    verifiedWithSri: porFirma === null,
+    verifiedBy: porFirma ? 'signature' : 'sri',
+    ...(porFirma ? { signatureCertThumbprint: porFirma.certThumbprint, signatureSigner: porFirma.signer } : {}),
     sriEnvironment: d.environment === '2' ? 'production' : 'testing',
     stockProcessed: true,
     stockRestored: true,

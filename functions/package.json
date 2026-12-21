@@ -15,6 +15,7 @@
   "main": "lib/index.js",
   "dependencies": {
     "@google-cloud/secret-manager": "^6.3.0",
+    "@xmldom/xmldom": "^0.9.12",
     "axios": "^1.7.0",
     "bwip-js": "^4.11.4",
     "firebase-admin": "^13.10.0",
@@ -25,6 +26,7 @@
     "nodemailer": "^6.9.0",
     "pdfkit": "^0.15.0",
     "qrcode": "^1.5.4",
+    "xml-crypto": "^6.4.0",
     "xmlbuilder2": "^3.1.1"
   },
   "devDependencies": {

@@ -36,7 +36,7 @@ function factura(key: string, comprador = EMPRESA, cod = '01') {
 
 function autorizado(xml: string, estado = 'AUTORIZADO'): SriAuthorizationResult {
   return {
-    found: true, estado, numeroAutorizacion: estado === 'AUTORIZADO' ? '1' : '', fechaAutorizacion: '', mensaje: '',
+    found: true, estado, numeroAutorizacion: estado === 'AUTORIZADO' ? '1' : '', fechaAutorizacion: '', mensaje: '', outOfRange: false,
     authorizedXml: `<autorizacion><estado>${estado}</estado><comprobante><![CDATA[${xml}]]></comprobante></autorizacion>`,
   };
 }
@@ -70,7 +70,7 @@ describe('classifyReceived', () => {
     expect(r.xml).toContain(k);
   });
   test('el SRI no la conoce', () => {
-    const r = classifyReceived(clave(), { found: false, estado: '', numeroAutorizacion: '', fechaAutorizacion: '', mensaje: '', authorizedXml: '' }, EMPRESA);
+    const r = classifyReceived(clave(), { found: false, estado: '', numeroAutorizacion: '', fechaAutorizacion: '', mensaje: '', outOfRange: false, authorizedXml: '' }, EMPRESA);
     expect(r.status).toBe('not_authorized');
     expect(r.xml).toBeUndefined();
   });

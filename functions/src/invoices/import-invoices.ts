@@ -11,8 +11,15 @@
  *   1. lo vuelve a leer y valida su forma: RUC de la empresa, clave de acceso
  *      que cuadra con el comprobante, solo facturas (01) y notas de crédito (04);
  *   2. **le pregunta al SRI** por la clave y solo sigue si responde AUTORIZADO;
- *      desde ahí usa **el comprobante que devolvió el SRI**, no el subido;
- *   3. descarta los duplicados, por clave y por número;
+ *      desde ahí usa **el comprobante que devolvió el SRI**, no el subido.
+ *      Si el SRI ya no deja consultarlo por su fecha de emisión («fuera del
+ *      rango», 2026-12-21: solo responde por el mes en curso y los dos
+ *      anteriores), vale el XML subido **si trae la autorización y la firma
+ *      electrónica de la empresa verifica** (`comprobante-signature.ts`); la
+ *      factura queda con `verifiedBy: 'signature'`;
+ *   3. descarta los duplicados por clave. Un número que la empresa ya usa con
+ *      **otra** clave entra igual, con su número fiscal intacto y un sufijo
+ *      solo para la pantalla (`001-003-000001401.1`, `duplicate-number.ts`);
  *   4. escribe en una transacción la factura (id = clave de acceso), el XML
  *      original y los contadores de numeración.
  *
@@ -30,11 +37,13 @@ import * as admin from 'firebase-admin';
 import { requireCompanyRole } from '../utils/callable-auth';
 import {
   SriDocument, SriXmlError, buildImportedInvoiceDoc, counterFloors, counterUpdates,
-  fullNumber, isCreditNote, parseSriXml, taxIdTypeFromSri,
+  fullNumber, isAuthorized, isCreditNote, parseSriXml, taxIdTypeFromSri,
 } from '../utils/sri-xml-import';
 import {
   SRI_AUTHORIZATION_URLS, SriEnvironment, environmentOfAccessKey, querySriAuthorization,
 } from '../utils/sri-authorization';
+import { signedComprobanteText, verifyComprobanteSignature } from '../utils/comprobante-signature';
+import { NumberTaken, decideNumber, displayNumberOf, takeNumber } from '../utils/duplicate-number';
 
 export const MAX_FILES = 25;
 export const MAX_TOTAL_CHARS = 8_000_000;
@@ -119,9 +128,48 @@ export async function authorizationUrls(db: admin.firestore.Firestore): Promise<
   return urls;
 }
 
+/** Quién dio fe de la autorización (ver `buildImportedInvoiceDoc`). */
+type Verification = { by: 'sri' } | { by: 'signature'; certThumbprint: string; signer: string };
+
+/** Lo que se le cuenta al usuario de una importada fuera de lo normal. */
+function avisos(porFirma: boolean, sufijo: number | undefined, numero: string): { reason?: string } {
+  const partes = [
+    ...(porFirma ? ['Importada con la firma electrónica de la empresa: el SRI ya no permite consultar comprobantes de esa fecha.'] : []),
+    ...(sufijo ? [`Ya había otra ${numero} con otra clave de acceso: en Conectate se muestra como ${displayNumberOf(numero, sufijo)}.`] : []),
+  ];
+  return partes.length ? { reason: partes.join(' ') } : {};
+}
+
 type Checked =
   | { ok: false; result: ImportResult }
-  | { ok: true; file: InputFile; doc: SriDocument; authorizedXml: string };
+  | { ok: true; file: InputFile; doc: SriDocument; authorizedXml: string; verification: Verification };
+
+/**
+ * El SRI ya no deja consultar el comprobante por su fecha: se acepta el XML
+ * subido si trae la autorización del SRI y la firma de la empresa verifica.
+ */
+function checkBySignature(file: InputFile, subido: SriDocument, companyRuc: string): Checked {
+  const base = { fileName: file.fileName, accessKey: subido.accessKey, fullNumber: fullNumber(subido) };
+  const fueraDeRango = 'El SRI ya no permite consultar comprobantes de esa fecha';
+  const numero = subido.authorizationNumber;
+  if (!isAuthorized(subido) || !(numero === subido.accessKey || /^\d{37}$/.test(numero))) {
+    return { ok: false, result: { ...base, status: 'not_authorized',
+      reason: `${fueraDeRango}, y este XML no trae la autorización (estado AUTORIZADO y su número). ` +
+        'Descarga el XML autorizado desde el sistema anterior o desde el portal del SRI.' } };
+  }
+  let firmado: string;
+  try {
+    firmado = signedComprobanteText(file.xml);
+  } catch (e) {
+    return { ok: false, result: { ...base, status: 'invalid', reason: e instanceof Error ? e.message : 'No se pudo leer.' } };
+  }
+  const firma = verifyComprobanteSignature(firmado, { ruc: companyRuc, issueDate: subido.issueDate });
+  if (!firma.ok) {
+    return { ok: false, result: { ...base, status: 'invalid', reason: `${fueraDeRango}, y la firma no permite aceptarlo: ${firma.reason}` } };
+  }
+  return { ok: true, file, doc: subido, authorizedXml: file.xml,
+    verification: { by: 'signature', certThumbprint: firma.certThumbprint ?? '', signer: firma.signer ?? '' } };
+}
 
 export const importInvoices = onCall(
   { timeoutSeconds: 300, memory: '512MiB' },
@@ -176,6 +224,7 @@ export const importInvoices = onCall(
         return { ok: false, result: { ...base, ...ids, status: 'not_authorized',
           reason: 'El SRI no tiene ningún comprobante con esta clave de acceso.' } };
       }
+      if (sri.outOfRange) return checkBySignature(file, subido, companyRuc);
       if (sri.estado !== 'AUTORIZADO' || !sri.numeroAutorizacion || !sri.authorizedXml) {
         return { ok: false, result: { ...base, ...ids, status: 'not_authorized',
           reason: `El SRI lo tiene en estado ${sri.estado || 'desconocido'}${sri.mensaje ? `: ${sri.mensaje}` : ''}.` } };
@@ -193,7 +242,7 @@ export const importInvoices = onCall(
         return { ok: false, result: { ...base, ...ids, status: 'invalid',
           reason: 'El comprobante que devolvió el SRI no coincide con el archivo.' } };
       }
-      return { ok: true, file, doc, authorizedXml: sri.authorizedXml };
+      return { ok: true, file, doc, authorizedXml: sri.authorizedXml, verification: { by: 'sri' } };
     });
 
     const results: ImportResult[] = checked.map((c) => (c.ok ? { fileName: c.file.fileName, status: 'imported' } : c.result));
@@ -204,44 +253,40 @@ export const importInvoices = onCall(
       .map((c, i) => ({ c, i }))
       .filter((x): x is { c: Extract<Checked, { ok: true }>; i: number } => x.c.ok);
 
-    // Número ya usado en la empresa → con qué clave de acceso.
-    const numerosExistentes = new Map<string, string>();
+    // Número ya usado en la empresa → con qué claves de acceso y qué sufijo.
+    const numerosExistentes = new Map<string, NumberTaken>();
     const numeros = [...new Set(candidatos.map(({ c }) => fullNumber(c.doc)))];
     for (let i = 0; i < numeros.length; i += 30) {
       const snap = await invoices.where('fullNumber', 'in', numeros.slice(i, i + 30)).get();
       for (const d of snap.docs) {
         const m = d.data();
-        numerosExistentes.set(
+        const sufijo = typeof m.numberSuffix === 'number' && m.numberSuffix > 0 ? m.numberSuffix : 0;
+        takeNumber(numerosExistentes,
           numberKey(m.isCreditNote === true || m.documentType === 'creditNote', String(m.fullNumber ?? '')),
-          String(m.accessKey ?? d.id));
+          String(m.accessKey ?? d.id), sufijo);
       }
     }
 
     const vistasClave = new Set<string>();
-    const vistosNumero = new Set<string>();
+    const sufijos = new Map<number, number>();
     const aEscribir: { c: Extract<Checked, { ok: true }>; i: number }[] = [];
     for (const x of candidatos) {
       const d = x.c.doc;
       const num = numberKey(isCreditNote(d), fullNumber(d));
       const ids = { accessKey: d.accessKey, fullNumber: fullNumber(d) };
-      const existente = numerosExistentes.get(num);
-      if (existente !== undefined) {
-        results[x.i] = { fileName: x.c.file.fileName, ...ids, status: 'duplicate',
-          reason: existente === d.accessKey
-            ? 'Ya está en la empresa.'
-            : `La empresa ya tiene ${isCreditNote(d) ? 'una nota de crédito' : 'una factura'} ${fullNumber(d)} con otra clave de acceso.` };
-        continue;
-      }
       if (vistasClave.has(d.accessKey)) {
         results[x.i] = { fileName: x.c.file.fileName, ...ids, status: 'duplicate', reason: 'Repetida: otro de los archivos es el mismo comprobante.' };
         continue;
       }
-      if (vistosNumero.has(num)) {
-        results[x.i] = { fileName: x.c.file.fileName, ...ids, status: 'duplicate', reason: 'Otro de los archivos trae el mismo número con otra clave de acceso.' };
+      const decision = decideNumber(numerosExistentes.get(num), d.accessKey);
+      if (decision.kind === 'duplicate') {
+        results[x.i] = { fileName: x.c.file.fileName, ...ids, status: 'duplicate', reason: 'Ya está en la empresa.' };
         continue;
       }
+      const sufijo = decision.kind === 'suffixed' ? decision.suffix : 0;
+      takeNumber(numerosExistentes, num, d.accessKey, sufijo);
       vistasClave.add(d.accessKey);
-      vistosNumero.add(num);
+      if (sufijo > 0) sufijos.set(x.i, sufijo);
       aEscribir.push(x);
     }
 
@@ -304,7 +349,10 @@ export const importInvoices = onCall(
           tx.set(invoiceRef, {
             ...buildImportedInvoiceDoc(d, {
               uid, fileName: c.file.fileName, customerId: customerIds.get(i) ?? null, productIdsBySku,
+              verification: c.verification,
             }),
+            // Número repetido con otra clave: el fiscal no cambia, el sufijo es para la pantalla.
+            ...(sufijos.has(i) ? { numberSuffix: sufijos.get(i), displayNumber: displayNumberOf(fullNumber(d), sufijos.get(i)!) } : {}),
             importedXmlId: enFirestore ? d.accessKey : null,
             importedXmlPath: enFirestore ? null : storagePath,
             importedAt: now,
@@ -317,7 +365,8 @@ export const importInvoices = onCall(
               fullNumber: fullNumber(d),
               fileName: c.file.fileName,
               xml: c.authorizedXml,
-              source: 'sri',
+              // 'upload': el XML que subió la empresa (el SRI ya no lo daba).
+              source: c.verification.by === 'sri' ? 'sri' : 'upload',
               createdBy: uid,
               createdAt: now,
             });
@@ -325,7 +374,8 @@ export const importInvoices = onCall(
           return true;
         });
         results[i] = escrita
-          ? { fileName: c.file.fileName, ...ids, status: 'imported', invoiceId: d.accessKey, xmlStored: enFirestore ? 'firestore' : 'storage' }
+          ? { fileName: c.file.fileName, ...ids, status: 'imported', invoiceId: d.accessKey, xmlStored: enFirestore ? 'firestore' : 'storage',
+            ...(avisos(c.verification.by === 'signature', sufijos.get(i), fullNumber(d))) }
           : { fileName: c.file.fileName, ...ids, status: 'duplicate', reason: 'Ya está en la empresa.' };
       } catch (e: any) {
         console.error('[importInvoices] No se pudo escribir', { companyId, accessKey: d.accessKey, error: e?.message });
