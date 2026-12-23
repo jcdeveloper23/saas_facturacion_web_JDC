@@ -51,12 +51,66 @@ service firebase.storage {
       allow read: if request.auth != null
                   && (request.auth.token.companyId == companyId
                       || request.auth.token.role == 'super_admin');
-      allow write: if request.auth != null
+      allow create, update: if request.auth != null
                    && (request.auth.token.companyId == companyId
                        || request.auth.token.role == 'super_admin')
                    && request.auth.token.role in ['admin', 'seller', 'super_admin']
                    && request.resource.size < 2 * 1024 * 1024
                    && request.resource.contentType.matches('image/.*');
+      // Borrar va aparte: en un delete no hay request.resource, y con él en la
+      // condición «write» negaba siempre (Conectate quita imágenes de combos,
+      // 2026-12-23).
+      allow delete: if request.auth != null
+                   && (request.auth.token.companyId == companyId
+                       || request.auth.token.role == 'super_admin')
+                   && request.auth.token.role in ['admin', 'seller', 'super_admin'];
+    }
+
+    // ─── Permisos de inventario por rol (2026-12-23) ───────────────────
+    // Igual que hasStockPerm() de firestore.rules: el admin siempre; los demás
+    // roles según companies/{cid}/roles/{rol}.permissions, si no
+    // roles/{rol}.permissions (solo si es de tipo 'system') y si no, la matriz
+    // por defecto (el vendedor: stock.create y stock.edit). Lee Firestore
+    // desde Storage (reglas entre servicios): al desplegar, la CLI pide dar a
+    // Storage el permiso de leer Firestore; cada subida o borrado de un rol
+    // que no es admin cuesta 1 o 2 lecturas.
+    function stockRolePerms(companyId) {
+      let role = request.auth.token.get('role', '');
+      let companyRole = /databases/(default)/documents/companies/$(companyId)/roles/$(role);
+      let platformRole = /databases/(default)/documents/roles/$(role);
+      return role == '' ? []
+           : firestore.exists(companyRole) ? firestore.get(companyRole).data.get('permissions', [])
+           : (firestore.exists(platformRole) && firestore.get(platformRole).data.get('type', '') == 'system')
+             ? firestore.get(platformRole).data.get('permissions', [])
+           : (role == 'seller' ? ['stock.view', 'products.edit'] : ['stock.view']);
+    }
+
+    function hasStockPerm(companyId, perms) {
+      return request.auth.token.get('role', '') == 'admin'
+          || stockRolePerms(companyId).hasAny(perms);
+    }
+
+    // Adjuntos de los documentos de inventario (ingreso, baja, toma física;
+    // Conectate, 2026-12-23): companies/{cid}/stock-documents/{docId}/{archivo}.
+    // Los ve la empresa. Los sube quien crea o edita esos documentos
+    // (stock.create o stock.edit) y los borra quien los edita (stock.edit).
+    // Cualquier tipo de archivo, hasta 10 MB. No se sobrescriben (cada subida
+    // lleva su marca de tiempo en el nombre).
+    match /companies/{companyId}/stock-documents/{docId}/{file} {
+      allow read: if request.auth != null
+                  && (request.auth.token.companyId == companyId
+                      || request.auth.token.role == 'super_admin');
+      allow create: if request.auth != null
+                    && request.resource.size <= 10 * 1024 * 1024
+                    // Sin pisar uno que ya existe: subir encima cuenta como «create».
+                    && resource == null
+                    && ((request.auth.token.companyId == companyId
+                         && hasStockPerm(companyId, ['stock.create', 'stock.edit']))
+                        || request.auth.token.role == 'super_admin');
+      allow delete: if request.auth != null
+                    && ((request.auth.token.companyId == companyId
+                         && hasStockPerm(companyId, ['stock.edit']))
+                        || request.auth.token.role == 'super_admin');
     }
 
     // Electronic documents (XML, RIDE PDFs) — readable by company members

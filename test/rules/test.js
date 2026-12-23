@@ -1606,5 +1606,907 @@ const num = v => ({ doubleValue: v });
         await del(`companies/c1/purchases/${id}`, admin), S.DENIED);
     }
   }
+  // ── inventario de Conectate (2026-12-23) ─────────────────────────────────────
+  {
+    const arr = vals => ({ arrayValue: { values: vals } });
+    const map = fields => ({ mapValue: { fields } });
+    const nul = { nullValue: null };
+    const lector = token({ uid: 'ro', role: 'read_only', companyId: 'c1' });
+    // Vendedor con solo el punto 002-001 (vende2 ya tiene también el 001-001).
+    await seed('companies/c1/company-users', 'vende3', { platformRole: str('seller'), emissionPoints: list(['002-001']) });
+    const vende3 = token({ uid: 'vende3', role: 'seller', companyId: 'c1' });
+
+    // stock-documents: los aplica el admin en una transacción con el kardex.
+    await seed('companies/c1/products', 'inv1', { sku: str('INV-1'), name: str('Tornillo'), stockQty: num(10), trackStock: bool(true) });
+    await seed('companies/c1/products/inv1/stocks', 'BOD', { qty: num(10), available: num(10) });
+    const linea = map({ productId: str('inv1'), qty: num(5), qtyBefore: num(10), qtyAfter: num(15), qtyDelta: num(5) });
+    const stockDoc = (extra = {}) => ({ type: str('receipt'), number: str('ING-000001'), status: str('applied'),
+      warehouseCode: str('BOD'), lines: arr([linea]), totalCost: num(5), ...extra });
+    const aplicar = (auth, docId, extra = {}) => commitDocs(auth, [
+      { path: 'companies/c1/counters/stockDocuments', fields: { receipt: num(1) }, mask: true },
+      { path: 'companies/c1/products/inv1/stocks/BOD', fields: { qty: num(15), available: num(15) }, mask: true },
+      { path: 'companies/c1/products/inv1', fields: { stockQty: num(15), stockAvailable: num(15) }, mask: true },
+      { path: `companies/c1/stock-movements/mv-${docId}`, create: true,
+        fields: { type: str('adjustment'), productId: str('inv1'), qtyDelta: num(5), sourceDocId: str(docId) } },
+      { path: `companies/c1/stock-documents/${docId}`, create: true, fields: stockDoc(extra) },
+    ]);
+    await expectStatus('inventario: el admin aplica un ingreso (documento + kardex + contador en una transacción)',
+      await aplicar(admin, 'sd1'), S.OK);
+    await expectStatus('inventario: el cajero (sin permiso de inventario) NO aplica documentos de inventario',
+      await aplicar(cashier, 'sd2'), S.DENIED);
+    await expectStatus('inventario: el contador tampoco',
+      await aplicar(conta, 'sd3'), S.DENIED);
+    await expectStatus('inventario: el admin aplica una toma física',
+      await create('companies/c1/stock-documents', 'sd4', admin, stockDoc({ type: str('physicalCount') })), S.OK);
+    await expectStatus('inventario: un tipo que no existe, no',
+      await create('companies/c1/stock-documents', 'sd5', admin, stockDoc({ type: str('transfer') })), S.DENIED);
+    await expectStatus('inventario: un ingreso no nace en borrador (solo la toma física)',
+      await create('companies/c1/stock-documents', 'sd6', admin, stockDoc({ status: str('draft') })), S.DENIED);
+    await expectStatus('inventario: sin líneas en lista, no',
+      await create('companies/c1/stock-documents', 'sd7', admin, stockDoc({ lines: str('x') })), S.DENIED);
+    await expectStatus('inventario: aplicado no se edita, ni el admin',
+      await patch('companies/c1/stock-documents/sd1', admin, { totalCost: num(1) }), S.DENIED);
+    await expectStatus('inventario: aplicado no se borra, ni el admin',
+      await del('companies/c1/stock-documents/sd1', admin), S.DENIED);
+    await expectStatus('inventario: el vendedor lee los documentos',
+      await req('companies/c1/stock-documents/sd1', seller), S.OK);
+    await expectStatus('inventario: otra empresa no los lee',
+      await req('companies/c1/stock-documents/sd1', ajeno), S.DENIED);
+    await expectStatus('inventario: solo lectura NO sube counters/stockDocuments',
+      await patch('companies/c1/counters/stockDocuments', lector, { receipt: num(99) }), S.DENIED);
+    await expectStatus('inventario: el cajero tampoco',
+      await patch('companies/c1/counters/stockDocuments', cashier, { issue: num(99) }), S.DENIED);
+    await expectStatus('inventario: la regla por defecto ya no abre stock-documents al cajero',
+      await create('companies/c1/stock-documents', 'sd8', cashier, stockDoc()), S.DENIED);
+
+    // units: catálogo de unidades, id = código.
+    const unidad = (code, extra = {}) => ({ code: str(code), name: str('Caja'), isActive: bool(true), ...extra });
+    await expectStatus('unidades: el admin crea CAJA',
+      await create('companies/c1/units', 'CAJA', admin, unidad('CAJA')), S.OK);
+    await expectStatus('unidades: el vendedor crea KG',
+      await create('companies/c1/units', 'KG', seller, unidad('KG')), S.OK);
+    await expectStatus('unidades: la precarga en lote (UND, PAQ) del vendedor',
+      await commitDocs(seller, [
+        { path: 'companies/c1/units/UND', create: true, fields: unidad('UND') },
+        { path: 'companies/c1/units/PAQ', create: true, fields: unidad('PAQ') },
+      ]), S.OK);
+    await expectStatus('unidades: el cajero NO crea',
+      await create('companies/c1/units', 'LT', cashier, unidad('LT')), S.DENIED);
+    await expectStatus('unidades: el contador NO crea',
+      await create('companies/c1/units', 'GR', conta, unidad('GR')), S.DENIED);
+    await expectStatus('unidades: el id tiene que ser el código',
+      await create('companies/c1/units', 'MT', admin, unidad('M2')), S.DENIED);
+    await expectStatus('unidades: código en minúsculas o de más de 8, no',
+      await create('companies/c1/units', 'caja', admin, unidad('caja')), S.DENIED);
+    await expectStatus('unidades: el vendedor renombra y desactiva',
+      await patch('companies/c1/units/CAJA', seller, { name: str('Caja x12'), isActive: bool(false) }), S.OK);
+    await expectStatus('unidades: el código no cambia',
+      await patch('companies/c1/units/CAJA', admin, { code: str('CJ') }), S.DENIED);
+    await expectStatus('unidades: el cajero NO edita',
+      await patch('companies/c1/units/CAJA', cashier, { name: str('X') }), S.DENIED);
+    await expectStatus('unidades: el cajero NO borra',
+      await del('companies/c1/units/KG', cashier), S.DENIED);
+    await expectStatus('unidades: el vendedor borra',
+      await del('companies/c1/units/KG', seller), S.OK);
+    await expectStatus('unidades: solo lectura las lee',
+      await req('companies/c1/units/CAJA', lector), S.OK);
+    await expectStatus('unidades: otra empresa no las lee',
+      await req('companies/c1/units/CAJA', ajeno), S.DENIED);
+
+    // price-changes: registro de cambios masivos de precio.
+    const cambio = { kind: str('percent'), value: num(10), count: num(1), itemsTruncated: bool(false),
+      items: arr([map({ productId: str('inv1'), before: num(10), after: num(11) })]) };
+    await expectStatus('precios: el vendedor registra un cambio masivo',
+      await create('companies/c1/price-changes', 'pc1', seller, cambio), S.OK);
+    await expectStatus('precios: el admin también',
+      await create('companies/c1/price-changes', 'pc2', admin, cambio), S.OK);
+    await expectStatus('precios: el cajero NO',
+      await create('companies/c1/price-changes', 'pc3', cashier, cambio), S.DENIED);
+    await expectStatus('precios: el contador NO',
+      await create('companies/c1/price-changes', 'pc4', conta, cambio), S.DENIED);
+    await expectStatus('precios: el registro no se edita',
+      await patch('companies/c1/price-changes/pc1', admin, { count: num(0) }), S.DENIED);
+    await expectStatus('precios: ni se borra',
+      await del('companies/c1/price-changes/pc1', admin), S.DENIED);
+    await expectStatus('precios: el vendedor lo lee',
+      await req('companies/c1/price-changes/pc1', seller), S.OK);
+
+    // products: combos y unidades.
+    const combo = (extra = {}) => ({ sku: str('CMB-1'), name: str('Combo'), type: str('product'), isCombo: bool(true),
+      trackStock: bool(false), noStock: bool(true),
+      comboItems: arr([map({ productId: str('inv1'), sku: str('INV-1'), name: str('Tornillo'), qty: num(2) })]), ...extra });
+    await expectStatus('combos: el vendedor crea un combo',
+      await create('companies/c1/products', 'cmb1', seller, combo()), S.OK);
+    await expectStatus('combos: el admin lo desactiva (solo isActive)',
+      await patch('companies/c1/products/cmb1', admin, { isActive: bool(false) }), S.OK);
+    await expectStatus('combos: un combo con control de stock, no',
+      await create('companies/c1/products', 'cmb2', admin, combo({ trackStock: bool(true) })), S.DENIED);
+    await expectStatus('combos: un combo sin noStock, no',
+      await create('companies/c1/products', 'cmb3', admin, combo({ noStock: bool(false) })), S.DENIED);
+    await expectStatus('combos: sin componentes, no',
+      await create('companies/c1/products', 'cmb4', admin, combo({ comboItems: arr([]) })), S.DENIED);
+    await expectStatus('combos: más de 50 componentes, no',
+      await create('companies/c1/products', 'cmb5', admin, combo({
+        comboItems: arr(Array.from({ length: 51 }, (_, i) => map({ productId: str(`p${i}`), qty: num(1) }))) })), S.DENIED);
+    await expectStatus('combos: no se le activa el stock después',
+      await patch('companies/c1/products/cmb1', seller, { trackStock: bool(true) }), S.DENIED);
+    await expectStatus('combos: el cajero NO edita un combo',
+      await patch('companies/c1/products/cmb1', cashier, { isActive: bool(true) }), S.DENIED);
+    await expectStatus('unidades en el artículo: el vendedor guarda las de venta y compra',
+      await patch('companies/c1/products/inv1', seller, { saleUnitCode: str('UND'), saleUnitName: str('Unidad'),
+        purchaseUnitCode: str('CAJA'), purchaseUnitName: str('Caja'), purchaseUnitFactor: num(12) }), S.OK);
+    await expectStatus('cambio de precio: el vendedor sube salePrice de un artículo',
+      await patch('companies/c1/products/inv1', seller, { salePrice: num(11) }), S.OK);
+    await expectStatus('un artículo normal sigue sin exigir nada de combos',
+      await create('companies/c1/products', 'inv2', admin, { sku: str('INV-2'), name: str('Tuerca'), trackStock: bool(true) }), S.OK);
+
+    // waybills: guías de remisión.
+    const guia = (estab = '001', extra = {}) => ({ seriesEstablishment: str(estab), seriesEmissionPoint: str('001'),
+      seriesCode: str(`${estab}-001`), fiscalYear: str('2026'), status: str('draft'), isVoid: bool(false),
+      dirPartida: str('Av. Solano'), placa: str('ABC1234'), source: str('conecta'),
+      destinatarios: arr([map({ id: str('d1'), razonSocialDestinatario: str('CLIENTE'), motivoTraslado: str('Venta') })]),
+      ...extra });
+    await expectStatus('guías: el vendedor crea un borrador',
+      await create('companies/c1/waybills', 'g1', seller, guia()), S.OK);
+    await expectStatus('guías: el contador crea un borrador',
+      await create('companies/c1/waybills', 'g2', conta, guia()), S.OK);
+    await expectStatus('guías: el admin crea un borrador',
+      await create('companies/c1/waybills', 'g3', admin, guia()), S.OK);
+    await expectStatus('guías: el cajero NO',
+      await create('companies/c1/waybills', 'g4', cashier, guia()), S.DENIED);
+    await expectStatus('guías: solo lectura NO',
+      await create('companies/c1/waybills', 'g5', lector, guia()), S.DENIED);
+    await expectStatus('guías: otra empresa NO',
+      await create('companies/c1/waybills', 'g6', ajeno, guia()), S.DENIED);
+    await expectStatus('guías: no nace emitida',
+      await create('companies/c1/waybills', 'g7', admin, guia('001', { status: str('issued') })), S.DENIED);
+    await expectStatus('guías: no nace con número',
+      await create('companies/c1/waybills', 'g8', admin, guia('001', { fullNumber: str('001-001-000000001') })), S.DENIED);
+    await expectStatus('guías: no nace autorizada por el SRI',
+      await create('companies/c1/waybills', 'g9', admin, guia('001', { sriStatus: str('authorized') })), S.DENIED);
+    await expectStatus('guías: no nace con clave de acceso',
+      await create('companies/c1/waybills', 'g10', admin, guia('001', { accessKey: str('123') })), S.DENIED);
+    await expectStatus('guías: no nace anulada',
+      await create('companies/c1/waybills', 'g11', admin, guia('001', { isVoid: bool(true) })), S.DENIED);
+    await expectStatus('guías: ni con el companyId de otra empresa',
+      await create('companies/c1/waybills', 'g12', admin, guia('001', { companyId: str('c2') })), S.DENIED);
+    await expectStatus('guías: vendedor del punto 002-001 NO crea desde la 001',
+      await create('companies/c1/waybills', 'g13', vende3, guia('001')), S.DENIED);
+    await expectStatus('guías: vendedor del punto 002-001 sí desde la 002',
+      await create('companies/c1/waybills', 'g14', vende3, guia('002')), S.OK);
+    await expectStatus('guías: el vendedor edita su borrador',
+      await patch('companies/c1/waybills/g1', seller, { placa: str('XYZ9876'), updatedBy: str('libre') }), S.OK);
+    await expectStatus('guías: el borrador no se pasa a emitida desde el cliente',
+      await patch('companies/c1/waybills/g1', seller, { status: str('issued') }), S.DENIED);
+    await expectStatus('guías: ni se le pone número',
+      await patch('companies/c1/waybills/g1', admin, { number: str('000000001') }), S.DENIED);
+    await expectStatus('guías: ni sriStatus',
+      await patch('companies/c1/waybills/g1', admin, { sriStatus: str('authorized') }), S.DENIED);
+    await expectStatus('guías: el cajero NO edita un borrador',
+      await patch('companies/c1/waybills/g1', cashier, { placa: str('X') }), S.DENIED);
+
+    await seed('companies/c1/waybills', 'gEmi', { ...guia(), status: str('issued'), fullNumber: str('001-001-000000001'), sriStatus: str('processing') });
+    await seed('companies/c1/waybills', 'gRech', { ...guia(), status: str('issued'), fullNumber: str('001-001-000000002'),
+      sriStatus: str('rejected'), sriError: str('ERROR 35') });
+    await seed('companies/c1/waybills', 'gAut', { ...guia(), status: str('issued'), fullNumber: str('001-001-000000003'),
+      sriStatus: str('authorized'), authorizationNumber: str('999') });
+    await expectStatus('guías: una emitida no se edita',
+      await patch('companies/c1/waybills/gEmi', admin, { placa: str('OTRA') }), S.DENIED);
+    await expectStatus('guías: una emitida no vuelve a borrador',
+      await patch('companies/c1/waybills/gEmi', admin, { status: str('draft') }), S.DENIED);
+    await expectStatus('guías: una emitida no se borra',
+      await del('companies/c1/waybills/gEmi', admin), S.DENIED);
+    await expectStatus('guías: una autorizada no se edita',
+      await patch('companies/c1/waybills/gAut', admin, { placa: str('OTRA') }), S.DENIED);
+    await expectStatus('guías: una autorizada no se «reintenta»',
+      await patch('companies/c1/waybills/gAut', admin, { sriStatus: nul, sriError: nul }), S.DENIED);
+    await expectStatus('guías: una en proceso no se «reintenta»',
+      await patch('companies/c1/waybills/gEmi', admin, { sriStatus: nul }), S.DENIED);
+    await expectStatus('guías: reintentar una rechazada sin cambiar nada más, no',
+      await patch('companies/c1/waybills/gRech', seller, { sriStatus: nul, sriError: nul, placa: str('OTRA') }), S.DENIED);
+    await expectStatus('guías: el cajero NO reintenta',
+      await patch('companies/c1/waybills/gRech', cashier, { sriStatus: nul, sriError: nul }), S.DENIED);
+    await expectStatus('guías: el vendedor reintenta una rechazada (borra sriStatus y sriError)',
+      await req('companies/c1/waybills/gRech?updateMask.fieldPaths=sriStatus&updateMask.fieldPaths=sriError'
+        + '&updateMask.fieldPaths=updatedBy', seller,
+        { method: 'PATCH', body: JSON.stringify({ fields: { updatedBy: str('libre') } }) }), S.OK);
+
+    await expectStatus('guías: el vendedor del punto 002-001 NO borra un borrador de la 001',
+      await del('companies/c1/waybills/g3', vende3), S.DENIED);
+    await expectStatus('guías: el cajero NO borra un borrador',
+      await del('companies/c1/waybills/g3', cashier), S.DENIED);
+    await expectStatus('guías: el vendedor borra un borrador',
+      await del('companies/c1/waybills/g1', seller), S.OK);
+    await expectStatus('guías: el contador lee',
+      await req('companies/c1/waybills/gAut', conta), S.OK);
+    await expectStatus('guías: el cajero NO lee (como los demás comprobantes fiscales)',
+      await req('companies/c1/waybills/gAut', cashier), S.DENIED);
+    await expectStatus('guías: otra empresa NO lee',
+      await req('companies/c1/waybills/gAut', ajeno), S.DENIED);
+    await expectStatus('guías: counters/waybills lo numera solo el servidor',
+      await patch('companies/c1/counters/waybills', admin, { n_001_001_2026: num(1) }), S.DENIED);
+
+    // ── inventario, ola 3 (2026-12-23): transiciones de Conectate ─────────────
+    const ts = { timestampValue: new Date().toISOString() };
+    const int = v => ({ integerValue: String(v) });
+    const lineas = n => arr(Array.from({ length: n }, (_, i) => map({ productId: str(`p${i}`), qtyDelta: num(1) })));
+
+    // stock-documents: «Editar datos» (notas, motivo, adjuntos) en un aplicado.
+    const adjunto = i => map({ name: str(`f${i}.pdf`), path: str(`companies/c1/stock-documents/sd1/${i}_f.pdf`) });
+    await expectStatus('inventario: el admin edita notas y motivo de un aplicado',
+      await patch('companies/c1/stock-documents/sd1', admin, { notes: str('Revisado'), reason: str('Compra local'), updatedBy: str('adm') }), S.OK);
+    await expectStatus('inventario: el admin le pone 2 adjuntos',
+      await patch('companies/c1/stock-documents/sd1', admin, { attachments: arr([adjunto(1), adjunto(2)]) }), S.OK);
+    await expectStatus('inventario: más de 10 adjuntos, no',
+      await patch('companies/c1/stock-documents/sd1', admin, { attachments: arr(Array.from({ length: 11 }, (_, i) => adjunto(i))) }), S.DENIED);
+    await expectStatus('inventario: el cajero (sin permiso) NO edita las notas',
+      await patch('companies/c1/stock-documents/sd1', cashier, { notes: str('x') }), S.DENIED);
+    await expectStatus('inventario: editar datos y de paso la bodega, no',
+      await patch('companies/c1/stock-documents/sd1', admin, { notes: str('x'), warehouseCode: str('OTRA') }), S.DENIED);
+    await expectStatus('inventario: journalEntryId lo escribe solo el servidor',
+      await patch('companies/c1/stock-documents/sd1', admin, { journalEntryId: str('je1') }), S.DENIED);
+    await expectStatus('inventario: accountingError tampoco desde el cliente',
+      await patch('companies/c1/stock-documents/sd1', admin, { accountingError: str('x') }), S.DENIED);
+    await expectStatus('inventario: no se crea con journalEntryId',
+      await create('companies/c1/stock-documents', 'sd9', admin, stockDoc({ journalEntryId: str('je1') })), S.DENIED);
+    await expectStatus('inventario: aplicado con 151 líneas, no',
+      await create('companies/c1/stock-documents', 'sd10', admin, stockDoc({ lines: lineas(151) })), S.DENIED);
+    await expectStatus('inventario: aplicado con 150 líneas, sí',
+      await create('companies/c1/stock-documents', 'sd11', admin, stockDoc({ lines: lineas(150) })), S.OK);
+
+    // Anular un aplicado: la transacción completa de voidStockDocument.
+    await aplicar(admin, 'sdv');
+    const anular = (auth, docId, extra = {}) => commitDocs(auth, [
+      { path: 'companies/c1/products/inv1/stocks/BOD', fields: { qty: num(10), available: num(10) }, mask: true },
+      { path: 'companies/c1/products/inv1', fields: { stockQty: num(10), stockAvailable: num(10) }, mask: true },
+      { path: `companies/c1/stock-movements/rv-${docId}-${Math.random().toString(36).slice(2)}`, create: true,
+        fields: { type: str('adjustment'), productId: str('inv1'), qtyDelta: num(-5), sourceDocId: str(docId), isReversal: bool(true) } },
+      { path: `companies/c1/stock-documents/${docId}`, mask: true, fields: { status: str('void'), voidedAt: ts,
+        voidedBy: str('adm'), voidedByName: str('Admin'), voidReason: str('Error de digitación'), ...extra } },
+    ]);
+    await expectStatus('inventario: el vendedor NO anula',
+      await anular(seller, 'sdv'), S.DENIED);
+    await expectStatus('inventario: anular sin motivo, no',
+      await anular(admin, 'sdv', { voidReason: str('  ') }), S.DENIED);
+    await expectStatus('inventario: anular a nombre de otro (voidedBy), no',
+      await anular(admin, 'sdv', { voidedBy: str('otro') }), S.DENIED);
+    await expectStatus('inventario: anular y cambiar las líneas, no',
+      await anular(admin, 'sdv', { lines: arr([]) }), S.DENIED);
+    await expectStatus('inventario: el admin anula un aplicado (movimientos inversos + documento en una transacción)',
+      await anular(admin, 'sdv'), S.OK);
+    // (Con otro motivo: repetir la misma escritura no cambia el documento.)
+    await expectStatus('inventario: un anulado no se vuelve a anular',
+      await anular(admin, 'sdv', { voidReason: str('Otra vez') }), S.DENIED);
+    await expectStatus('inventario: un anulado no vuelve a aplicado',
+      await patch('companies/c1/stock-documents/sdv', admin, { status: str('applied') }), S.DENIED);
+    await expectStatus('inventario: un anulado no se borra',
+      await del('companies/c1/stock-documents/sdv', admin), S.DENIED);
+
+    // Toma física en borrador: CountRepository.saveDraft (nueva) numera en la misma transacción.
+    const contado = (pid, c) => map({ productId: str(pid), sku: str('INV-1'), name: str('Tornillo'), counted: num(c), system: num(10), unitCost: num(1) });
+    const borrador = (extra = {}) => ({ type: str('physicalCount'), number: str('TF-000001'), status: str('draft'),
+      quick: bool(false), warehouseCode: str('BOD'), warehouseName: str('Bodega'), reason: str('Toma física de inventario'),
+      countedLines: arr([contado('inv1', 12)]), lines: arr([]), totalCost: num(0), createdBy: str('adm'), ...extra });
+    const guardarToma = (auth, docId, extra = {}) => commitDocs(auth, [
+      { path: 'companies/c1/counters/stockDocuments', fields: { physicalCount: num(1) }, mask: true },
+      { path: `companies/c1/stock-documents/${docId}`, create: true, fields: borrador(extra) },
+    ]);
+    await expectStatus('toma física: el admin la guarda en borrador (con el contador)',
+      await guardarToma(admin, 'tf1'), S.OK);
+    await expectStatus('toma física: el cajero (sin permiso) NO',
+      await guardarToma(cashier, 'tf9'), S.DENIED);
+    await expectStatus('toma física: un borrador con líneas aplicadas, no',
+      await guardarToma(admin, 'tf9', { lines: lineas(1) }), S.DENIED);
+    await expectStatus('toma física: un borrador sin countedLines, no',
+      await guardarToma(admin, 'tf9', { countedLines: str('x') }), S.DENIED);
+    await expectStatus('toma física: más de 1000 contados, no',
+      await guardarToma(admin, 'tf9', { countedLines: arr(Array.from({ length: 1001 }, (_, i) => contado(`p${i}`, 1))) }), S.DENIED);
+    await expectStatus('toma física: 1000 contados, sí',
+      await guardarToma(admin, 'tf8', { countedLines: arr(Array.from({ length: 1000 }, (_, i) => contado(`p${i}`, 1))) }), S.OK);
+    await guardarToma(admin, 'tf2');
+    await guardarToma(admin, 'tf3');
+    await guardarToma(admin, 'tf4');
+
+    // Guardar otra vez (saveDraft existente): cabecera + countedLines mezclados.
+    const reGuardar = (auth, docId, extra = {}) => patch(`companies/c1/stock-documents/${docId}`, auth, {
+      date: ts, notes: str('Pasillo 2'), accountCode: str('1.1.03'), accountName: str('Transitoria inventarios'),
+      updatedAt: ts, updatedBy: str('adm'), updatedByName: str('Admin'),
+      countedLines: arr([contado('inv1', 12), contado('inv2', 3)]), ...extra });
+    await expectStatus('toma física: el admin la vuelve a guardar en borrador',
+      await reGuardar(admin, 'tf1'), S.OK);
+    await expectStatus('toma física: el cajero (sin permiso) NO la guarda',
+      await reGuardar(cashier, 'tf1'), S.DENIED);
+    await expectStatus('toma física: al guardar no cambia la bodega',
+      await reGuardar(admin, 'tf1', { warehouseCode: str('OTRA') }), S.DENIED);
+    await expectStatus('toma física: ni el número',
+      await reGuardar(admin, 'tf1', { number: str('TF-000099') }), S.DENIED);
+    await expectStatus('toma física: en borrador no lleva líneas aplicadas',
+      await reGuardar(admin, 'tf1', { lines: lineas(1) }), S.DENIED);
+    await expectStatus('toma física: ni campos del servidor',
+      await reGuardar(admin, 'tf1', { accountingSkipped: str('x') }), S.DENIED);
+
+    // «Tomar acción» (takeCountAction): stock, artículo, kardex y documento a 'applied'.
+    const tomarAccion = (auth, docId, extra = {}) => commitDocs(auth, [
+      { path: 'companies/c1/products/inv1/stocks/BOD', fields: { qty: num(12), available: num(12) }, mask: true },
+      { path: 'companies/c1/products/inv1', fields: { stockQty: num(12), stockAvailable: num(12) }, mask: true },
+      { path: `companies/c1/stock-movements/tf-${docId}-${Math.random().toString(36).slice(2)}`, create: true,
+        fields: { type: str('adjustment'), productId: str('inv1'), qtyDelta: num(2), sourceDocId: str(docId) } },
+      { path: `companies/c1/stock-documents/${docId}`, mask: true, fields: { status: str('applied'),
+        lines: arr([map({ productId: str('inv1'), qty: num(12), qtyBefore: num(10), qtyAfter: num(12), qtyDelta: num(2) })]),
+        totalCost: num(2), appliedAt: ts, appliedBy: str('adm'), appliedByName: str('Admin'), updatedAt: ts, ...extra } },
+    ]);
+    await expectStatus('toma física: el cajero (sin permiso) NO toma acción',
+      await tomarAccion(cashier, 'tf1'), S.DENIED);
+    await expectStatus('toma física: aplicar a nombre de otro (appliedBy), no',
+      await tomarAccion(admin, 'tf1', { appliedBy: str('otro') }), S.DENIED);
+    await expectStatus('toma física: aplicar con 151 diferencias, no',
+      await tomarAccion(admin, 'tf1', { lines: lineas(151) }), S.DENIED);
+    await expectStatus('toma física: aplicar cambiando la bodega, no',
+      await tomarAccion(admin, 'tf1', { warehouseCode: str('OTRA') }), S.DENIED);
+    await expectStatus('toma física: aplicar y tocar countedLines, no',
+      await tomarAccion(admin, 'tf1', { countedLines: arr([]) }), S.DENIED);
+    await expectStatus('toma física: el admin toma acción (transacción completa)',
+      await tomarAccion(admin, 'tf1'), S.OK);
+    await expectStatus('toma física: aplicada ya no se guarda como borrador',
+      await reGuardar(admin, 'tf1', { status: str('draft'), lines: arr([]) }), S.DENIED);
+    await expectStatus('toma física: aplicada no se vuelve a aplicar',
+      await tomarAccion(admin, 'tf1', { totalCost: num(3) }), S.DENIED);
+    await expectStatus('toma física: aplicada no se borra',
+      await del('companies/c1/stock-documents/tf1', admin), S.DENIED);
+    await expectStatus('toma física: aplicada se anula',
+      await anular(admin, 'tf1'), S.OK);
+
+    // Borrar y anular un borrador.
+    await expectStatus('toma física: el vendedor NO borra un borrador',
+      await del('companies/c1/stock-documents/tf2', seller), S.DENIED);
+    await expectStatus('toma física: el admin borra un borrador',
+      await del('companies/c1/stock-documents/tf2', admin), S.OK);
+    await expectStatus('toma física: el admin anula un borrador (solo el estado)',
+      await patch('companies/c1/stock-documents/tf3', admin, { status: str('void'), voidedAt: ts, voidedBy: str('adm'),
+        voidedByName: str('Admin'), voidReason: str('Se repite') }), S.OK);
+    await expectStatus('toma física: el borrador no pasa a otro estado que applied o void',
+      await patch('companies/c1/stock-documents/tf4', admin, { status: str('cancelled') }), S.DENIED);
+    await expectStatus('inventario: un aplicado no se edita como borrador',
+      await reGuardar(admin, 'sd4'), S.DENIED);
+
+    // counters/stockDocuments: solo los campos de los tipos.
+    await expectStatus('contador de inventario: el admin numera traspasos (transfer)',
+      await patch('companies/c1/counters/stockDocuments', admin, { transfer: num(1) }), S.OK);
+    await expectStatus('contador de inventario: un campo ajeno, no',
+      await patch('companies/c1/counters/stockDocuments', admin, { invoices: num(1) }), S.DENIED);
+    await expectStatus('contador de inventario: no se borra',
+      await del('companies/c1/counters/stockDocuments', admin), S.DENIED);
+
+    // cost-recalc-jobs: el admin encarga y cancela; lo demás es del servidor.
+    const trabajo = (extra = {}) => ({ status: str('pending'), scope: str('all'), createdBy: str('adm'),
+      createdByName: str('Admin'), createdAt: ts, ...extra });
+    await expectStatus('recálculo: el admin encarga uno (todo)',
+      await create('companies/c1/cost-recalc-jobs', 'j1', admin, trabajo()), S.OK);
+    await expectStatus('recálculo: por categoría, con familyName',
+      await create('companies/c1/cost-recalc-jobs', 'j2', admin,
+        trabajo({ scope: str('family'), familyId: str('fam1'), familyName: str('Ferretería') })), S.OK);
+    await expectStatus('recálculo: artículos elegidos (2)',
+      await create('companies/c1/cost-recalc-jobs', 'j3', admin,
+        trabajo({ scope: str('products'), productIds: list(['inv1', 'inv2']) })), S.OK);
+    await expectStatus('recálculo: más de 200 artículos, no',
+      await create('companies/c1/cost-recalc-jobs', 'j4', admin,
+        trabajo({ scope: str('products'), productIds: list(Array.from({ length: 201 }, (_, i) => `p${i}`)) })), S.DENIED);
+    await expectStatus('recálculo: por categoría sin familyId, no',
+      await create('companies/c1/cost-recalc-jobs', 'j5', admin, trabajo({ scope: str('family') })), S.DENIED);
+    await expectStatus('recálculo: un alcance que no existe, no',
+      await create('companies/c1/cost-recalc-jobs', 'j6', admin, trabajo({ scope: str('warehouse') })), S.DENIED);
+    await expectStatus('recálculo: no nace en curso',
+      await create('companies/c1/cost-recalc-jobs', 'j7', admin, trabajo({ status: str('running') })), S.DENIED);
+    await expectStatus('recálculo: a nombre de otro (createdBy), no',
+      await create('companies/c1/cost-recalc-jobs', 'j8', admin, trabajo({ createdBy: str('otro') })), S.DENIED);
+    await expectStatus('recálculo: con resultados del servidor, no',
+      await create('companies/c1/cost-recalc-jobs', 'j9', admin, trabajo({ results: arr([]), total: num(0) })), S.DENIED);
+    await expectStatus('recálculo: solo lectura NO encarga',
+      await create('companies/c1/cost-recalc-jobs', 'j10', lector, trabajo({ createdBy: str('ro') })), S.DENIED);
+    await expectStatus('recálculo: el cajero tampoco (la regla por defecto no aplica)',
+      await create('companies/c1/cost-recalc-jobs', 'j11', cashier, trabajo({ createdBy: str('k1') })), S.DENIED);
+    await expectStatus('recálculo: el vendedor lee',
+      await req('companies/c1/cost-recalc-jobs/j1', seller), S.OK);
+    await expectStatus('recálculo: otra empresa no lee',
+      await req('companies/c1/cost-recalc-jobs/j1', ajeno), S.DENIED);
+    await seed('companies/c1/cost-recalc-jobs', 'jRun', { status: str('running'), scope: str('all'), processed: num(40) });
+    await seed('companies/c1/cost-recalc-jobs', 'jDone', { status: str('done'), scope: str('all'), processed: num(80) });
+    const cancelarTrabajo = (auth, id, extra = {}) => patch(`companies/c1/cost-recalc-jobs/${id}`, auth,
+      { status: str('cancelled'), cancelledAt: ts, ...extra });
+    await expectStatus('recálculo: el cajero (sin permiso) NO cancela',
+      await cancelarTrabajo(cashier, 'j1'), S.DENIED);
+    await expectStatus('recálculo: el admin cancela uno pendiente',
+      await cancelarTrabajo(admin, 'j1'), S.OK);
+    await expectStatus('recálculo: el admin cancela uno en curso',
+      await cancelarTrabajo(admin, 'jRun'), S.OK);
+    await expectStatus('recálculo: uno terminado no se cancela',
+      await cancelarTrabajo(admin, 'jDone'), S.DENIED);
+    await expectStatus('recálculo: cancelar y tocar el avance, no',
+      await cancelarTrabajo(admin, 'j2', { processed: num(0) }), S.DENIED);
+    await expectStatus('recálculo: el cliente no lo marca terminado',
+      await patch('companies/c1/cost-recalc-jobs/j2', admin, { status: str('done') }), S.DENIED);
+    await expectStatus('recálculo: ni lo devuelve a pendiente',
+      await patch('companies/c1/cost-recalc-jobs/j1', admin, { status: str('pending') }), S.DENIED);
+    await expectStatus('recálculo: no se borra',
+      await del('companies/c1/cost-recalc-jobs/j3', admin), S.DENIED);
+
+    // stock-transfers: TransfersRepository + applyTransfer.
+    await seed('companies/c1/products/inv1/stocks', 'BOD2', { qty: num(0), available: num(0) });
+    const tLinea = (pid, q) => map({ productId: str(pid), productSku: str('INV-1'), productName: str('Tornillo'), qty: num(q) });
+    const traspaso = (extra = {}) => ({ originWarehouseCode: str('BOD'), originWarehouseName: str('Bodega'),
+      destinationWarehouseCode: str('BOD2'), destinationWarehouseName: str('Local'), transferredAt: ts,
+      notes: str(''), lines: arr([tLinea('inv1', 2)]), updatedAt: ts, number: str('TRA-000001'), status: str('DRAFT'),
+      createdBy: str('adm'), createdByName: str('Admin'), createdAt: ts, ...extra });
+    const nuevoTraspaso = (auth, id, extra = {}) => commitDocs(auth, [
+      { path: 'companies/c1/counters/stockDocuments', fields: { transfer: num(2) }, mask: true },
+      { path: `companies/c1/stock-transfers/${id}`, create: true, fields: traspaso(extra) },
+    ]);
+    await expectStatus('traspasos: el admin guarda uno en borrador (con el contador)',
+      await nuevoTraspaso(admin, 't1'), S.OK);
+    await nuevoTraspaso(admin, 't2');
+    await nuevoTraspaso(admin, 't3');
+    await expectStatus('traspasos: el cajero (sin permiso) NO numera traspasos',
+      await nuevoTraspaso(cashier, 't9'), S.DENIED);
+    await expectStatus('traspasos: no nace recibido',
+      await create('companies/c1/stock-transfers', 't9', admin, traspaso({ status: str('RECEIVED') })), S.DENIED);
+    await expectStatus('traspasos: sin líneas, no',
+      await create('companies/c1/stock-transfers', 't9', admin, traspaso({ lines: arr([]) })), S.DENIED);
+    await expectStatus('traspasos: más de 100 líneas, no',
+      await create('companies/c1/stock-transfers', 't9', admin,
+        traspaso({ lines: arr(Array.from({ length: 101 }, (_, i) => tLinea(`p${i}`, 1))) })), S.DENIED);
+    await expectStatus('traspasos: el contador NO crea',
+      await create('companies/c1/stock-transfers', 't9', conta, traspaso()), S.DENIED);
+    await expectStatus('traspasos: solo lectura NO crea',
+      await create('companies/c1/stock-transfers', 't9', lector, traspaso()), S.DENIED);
+
+    const editarTraspaso = (auth, id, extra = {}) => patch(`companies/c1/stock-transfers/${id}`, auth, {
+      originWarehouseCode: str('BOD'), destinationWarehouseCode: str('BOD2'), notes: str('Reposición'),
+      lines: arr([tLinea('inv1', 3)]), updatedAt: ts, ...extra });
+    await expectStatus('traspasos: el admin edita el borrador',
+      await editarTraspaso(admin, 't1'), S.OK);
+    await expectStatus('traspasos: el cajero (sin permiso) NO edita',
+      await editarTraspaso(cashier, 't1'), S.DENIED);
+    await expectStatus('traspasos: editar no cambia el número',
+      await editarTraspaso(admin, 't1', { number: str('TRA-000099') }), S.DENIED);
+    await expectStatus('traspasos: el borrador no pasa a «en tránsito»',
+      await patch('companies/c1/stock-transfers/t1', admin, { status: str('IN_TRANSIT') }), S.DENIED);
+
+    const aplicarTraspaso = (auth, id, extra = {}) => commitDocs(auth, [
+      { path: 'companies/c1/products/inv1/stocks/BOD', fields: { qty: num(9), available: num(9) }, mask: true },
+      { path: 'companies/c1/products/inv1/stocks/BOD2', fields: { qty: num(3), available: num(3) }, mask: true },
+      { path: `companies/c1/stock-movements/to-${id}-${Math.random().toString(36).slice(2)}`, create: true,
+        fields: { type: str('transfer_out'), productId: str('inv1'), qtyDelta: num(-3), sourceDocType: str('transfer'), sourceDocId: str(id) } },
+      { path: `companies/c1/stock-movements/ti-${id}-${Math.random().toString(36).slice(2)}`, create: true,
+        fields: { type: str('transfer_in'), productId: str('inv1'), qtyDelta: num(3), sourceDocType: str('transfer'), sourceDocId: str(id) } },
+      { path: `companies/c1/stock-transfers/${id}`, mask: true, fields: { status: str('RECEIVED'), receivedBy: str('adm'),
+        receivedByName: str('Admin'), receivedAt: ts, updatedAt: ts, ...extra } },
+    ]);
+    await expectStatus('traspasos: el cajero (sin permiso) NO aplica',
+      await aplicarTraspaso(cashier, 't1'), S.DENIED);
+    await expectStatus('traspasos: aplicar a nombre de otro (receivedBy), no',
+      await aplicarTraspaso(admin, 't1', { receivedBy: str('otro') }), S.DENIED);
+    await expectStatus('traspasos: aplicar y cambiar las líneas, no',
+      await aplicarTraspaso(admin, 't1', { lines: arr([tLinea('inv1', 1)]) }), S.DENIED);
+    await expectStatus('traspasos: el admin aplica (dos bodegas + dos movimientos + traspaso en una transacción)',
+      await aplicarTraspaso(admin, 't1'), S.OK);
+    await expectStatus('traspasos: aplicado no se vuelve a aplicar',
+      await aplicarTraspaso(admin, 't1', { receivedByName: str('Otra vez') }), S.DENIED);
+    await expectStatus('traspasos: aplicado no se edita',
+      await editarTraspaso(admin, 't1', { status: str('DRAFT') }), S.DENIED);
+    await expectStatus('traspasos: aplicado no se cancela',
+      await patch('companies/c1/stock-transfers/t1', admin, { status: str('CANCELLED'), cancelReason: str('x') }), S.DENIED);
+
+    const enlazarGuia = (auth, id, extra = {}) => patch(`companies/c1/stock-transfers/${id}`, auth,
+      { waybillId: str('g-tra-1'), updatedAt: ts, ...extra });
+    await expectStatus('traspasos: el cajero (sin permiso) NO enlaza la guía',
+      await enlazarGuia(cashier, 't1'), S.DENIED);
+    await expectStatus('traspasos: enlazar la guía y tocar más, no',
+      await enlazarGuia(admin, 't1', { notes: str('x') }), S.DENIED);
+    await expectStatus('traspasos: el admin enlaza la guía a uno aplicado',
+      await enlazarGuia(admin, 't1'), S.OK);
+    await expectStatus('traspasos: la guía se enlaza una sola vez',
+      await enlazarGuia(admin, 't1', { waybillId: str('g-tra-2') }), S.DENIED);
+    await expectStatus('traspasos: el admin enlaza la guía a un borrador',
+      await enlazarGuia(admin, 't3'), S.OK);
+    await expectStatus('traspasos: editar el borrador no cambia la guía enlazada',
+      await editarTraspaso(admin, 't3', { waybillId: str('otra') }), S.DENIED);
+
+    const cancelarTraspaso = (auth, id, extra = {}) => patch(`companies/c1/stock-transfers/${id}`, auth, {
+      status: str('CANCELLED'), cancelReason: str('Ya no se envía'), cancelledBy: str('adm'),
+      cancelledByName: str('Admin'), cancelledAt: ts, updatedAt: ts, ...extra });
+    await expectStatus('traspasos: cancelar sin motivo, no',
+      await cancelarTraspaso(admin, 't2', { cancelReason: str(' ') }), S.DENIED);
+    await expectStatus('traspasos: el cajero (sin permiso) NO cancela',
+      await cancelarTraspaso(cashier, 't2'), S.DENIED);
+    await expectStatus('traspasos: el admin cancela un borrador con motivo',
+      await cancelarTraspaso(admin, 't2'), S.OK);
+    await expectStatus('traspasos: a uno cancelado no se le enlaza guía',
+      await enlazarGuia(admin, 't2'), S.DENIED);
+    await expectStatus('traspasos: cancelado no vuelve a borrador',
+      await editarTraspaso(admin, 't2', { status: str('DRAFT') }), S.DENIED);
+    await expectStatus('traspasos: no se borran',
+      await del('companies/c1/stock-transfers/t2', admin), S.DENIED);
+
+    // personas.priceList: 1 a 4, entero.
+    const cliente = extra => ({ taxId: str('0912345678'), name: str('CLIENTE LISTA'), roles: list(['customer']), ...extra });
+    await expectStatus('lista de precios: el vendedor crea un cliente con la lista 2',
+      await create('companies/c1/personas', 'pl1', seller, cliente({ priceList: int(2) })), S.OK);
+    await expectStatus('lista de precios: la 5 no existe',
+      await create('companies/c1/personas', 'pl2', seller, cliente({ priceList: int(5) })), S.DENIED);
+    await expectStatus('lista de precios: la 0 tampoco',
+      await create('companies/c1/personas', 'pl3', seller, cliente({ priceList: int(0) })), S.DENIED);
+    await expectStatus('lista de precios: como texto, no',
+      await create('companies/c1/personas', 'pl4', seller, cliente({ priceList: str('2') })), S.DENIED);
+    await expectStatus('lista de precios: el vendedor la cambia a 4',
+      await patch('companies/c1/personas/pl1', seller, { priceList: int(4) }), S.OK);
+    await expectStatus('lista de precios: sin lista sigue valiendo',
+      await create('companies/c1/personas', 'pl5', seller, cliente({})), S.OK);
+
+    // Combos con la ficha completa (4 listas, comisión, turismo, imágenes, categoría).
+    const precios = arr([1, 2, 3, 4].map(n => map({ list: int(n), price: num(10 - n), marginPct: num(20), maxDiscountPct: num(5) })));
+    await expectStatus('combos: con la ficha completa (precios, comisión, turismo, imágenes, EAN, categoría)',
+      await create('companies/c1/products', 'cmb6', seller, combo({ prices: precios, commissionPct: num(3), isTourism: bool(true),
+        barcode: str('7861234567890'), imageUrl: str('https://x/img.jpg'), imageUrls: list(['https://x/img.jpg']),
+        familyId: str('fam1'), familyName: str('Ferretería'), saleUnitCode: str('UND'), isActive: bool(true) })), S.OK);
+    await expectStatus('combos: imágenes por lote (solo imageUrl e imageUrls)',
+      await patch('companies/c1/products/cmb6', admin, { imageUrl: str('https://x/b.jpg'), imageUrls: list(['https://x/b.jpg']) }), S.OK);
+    await expectStatus('combos: cambiar sus 4 precios',
+      await patch('companies/c1/products/cmb6', seller, { prices: precios, salePrice: num(9) }), S.OK);
+    await expectStatus('combos: quitarle los componentes, no',
+      await patch('companies/c1/products/cmb6', seller, { comboItems: arr([]) }), S.DENIED);
+  }
+  // ── permisos de inventario por rol (2026-12-23) ──────────────────────────────
+  // El admin siempre; los demás según companies/{cid}/roles/{rol}.permissions →
+  // roles/{rol}.permissions (solo tipo 'system') → matriz por defecto (el
+  // vendedor: stock.create y stock.edit). c1 no tiene roles de empresa (matriz);
+  // c5 sí: al cajero le dan todo, al contador solo stock.create y al vendedor
+  // se lo quitan. Ver hasStockPerm() en firestore.rules.
+  {
+    const arr = vals => ({ arrayValue: { values: vals } });
+    const map = fields => ({ mapValue: { fields } });
+    const ts = { timestampValue: new Date().toISOString() };
+    let seq = 0;
+    const uniq = p => `${p}-${++seq}`;
+    // Marca de tiempo nueva en cada escritura: una que no cambia nada no
+    // aparece en affectedKeys() y no probaría la regla.
+    const tsN = () => ({ timestampValue: new Date(Date.now() + (++seq) * 1000).toISOString() });
+
+    await seed('companies', 'c5', { name: str('Empresa cinco') });
+    await seed('companies/c5/roles', 'cashier', { type: str('system'),
+      permissions: list(['stock.view', 'stock.create', 'stock.edit', 'stock.delete', 'pos.view', 'products.create']) });
+    await seed('companies/c5/roles', 'accountant', { type: str('system'),
+      permissions: list(['stock.view', 'stock.create', 'purchases.view', 'products.create']) });
+    await seed('companies/c5/roles', 'seller', { type: str('system'), permissions: list(['stock.view', 'products.edit']) });
+    await seed('roles', 'bodeguero', { type: str('system'), permissions: list(['stock.view', 'stock.create']) });
+    for (const cid of ['c1', 'c5']) {
+      await seed(`companies/${cid}/products`, 'pp', { sku: str('PP-1'), name: str('Perno'), salePrice: num(2), stockQty: num(100), trackStock: bool(true) });
+      await seed(`companies/${cid}/products/pp/stocks`, 'BOD', { qty: num(100), available: num(100) });
+      await seed(`companies/${cid}/products/pp/stocks`, 'BOD2', { qty: num(0), available: num(0) });
+    }
+
+    const who = {
+      'admin (c5)':                       { cid: 'c5', uid: 'a5', role: 'admin',      perms: 'CED' },
+      'cajero con permiso (c5)':          { cid: 'c5', uid: 'k5', role: 'cashier',    perms: 'CED' },
+      'cajero sin permiso (c1, matriz)':  { cid: 'c1', uid: 'k1', role: 'cashier',    perms: '' },
+      'contador con stock.create (c5)':   { cid: 'c5', uid: 't5', role: 'accountant', perms: 'C' },
+      'contador por defecto (c1)':        { cid: 'c1', uid: 't1', role: 'accountant', perms: '' },
+      'vendedor por defecto (c1)':        { cid: 'c1', uid: 'libre', role: 'seller',  perms: '' }, // sin inventario por defecto (2026-12-23)
+      'vendedor sin permiso (c5)':        { cid: 'c5', uid: 'v5', role: 'seller',     perms: '' },
+      'rol de plataforma bodeguero (c1)': { cid: 'c1', uid: 'b1', role: 'bodeguero',  perms: 'C' },
+      'solo lectura (c5)':                { cid: 'c5', uid: 'r5', role: 'read_only',  perms: '' },
+    };
+    for (const w of Object.values(who)) w.auth = token({ uid: w.uid, role: w.role, companyId: w.cid });
+
+    const linea = map({ productId: str('pp'), qty: num(1), qtyBefore: num(100), qtyAfter: num(101), qtyDelta: num(1) });
+    const doc = (extra = {}) => ({ type: str('receipt'), number: str('ING-000009'), status: str('applied'),
+      warehouseCode: str('BOD'), lines: arr([linea]), totalCost: num(1), ...extra });
+    const draft = (uid, extra = {}) => doc({ type: str('physicalCount'), number: str('TF-000009'), status: str('draft'),
+      lines: arr([]), countedLines: arr([map({ productId: str('pp'), counted: num(101) })]), createdBy: str(uid), ...extra });
+    const transfer = (uid, extra = {}) => ({ originWarehouseCode: str('BOD'), destinationWarehouseCode: str('BOD2'),
+      lines: arr([map({ productId: str('pp'), qty: num(1) })]), number: str('TRA-000009'), status: str('DRAFT'),
+      createdBy: str(uid), createdAt: ts, updatedAt: ts, ...extra });
+    const stockW = (P, wh, q) => ({ path: `${P}/products/pp/stocks/${wh}`, fields: { qty: num(q), available: num(q) }, mask: true });
+    const productW = (P, extra = {}) => ({ path: `${P}/products/pp`, mask: true,
+      fields: { stockQty: num(101), stockAvailable: num(101), updatedAt: ts, ...extra } });
+    const moveW = (P, id, extra = {}) => ({ path: `${P}/stock-movements/${uniq('mv')}`, create: true,
+      fields: { type: str('adjustment'), productId: str('pp'), qtyDelta: num(1), sourceDocId: str(id), ...extra } });
+
+    // Cada acción siembra lo que necesita con un id nuevo: así no depende de las otras.
+    // [nombre, permiso que pide (C = stock.create, E = stock.edit, D = stock.delete), escritura]
+    const acciones = [
+      ['aplica un ingreso (contador + stock + artículo + kardex + documento)', 'C', async ({ auth, cid }) => {
+        const P = `companies/${cid}`, id = uniq('sd');
+        return commitDocs(auth, [
+          { path: `${P}/counters/stockDocuments`, fields: { receipt: num(9) }, mask: true },
+          stockW(P, 'BOD', 101), productW(P, { averageCost: num(1) }), moveW(P, id),
+          { path: `${P}/stock-documents/${id}`, create: true, fields: doc() }]);
+      }],
+      ['edita notas y adjuntos de un aplicado', 'E', async ({ auth, cid }) => {
+        const P = `companies/${cid}`, id = uniq('sd');
+        await seed(`${P}/stock-documents`, id, doc());
+        return patch(`${P}/stock-documents/${id}`, auth, { notes: str('Revisado'), attachments: arr([]) });
+      }],
+      ['anula un aplicado (movimientos inversos)', 'D', async ({ auth, cid, uid }) => {
+        const P = `companies/${cid}`, id = uniq('sd');
+        await seed(`${P}/stock-documents`, id, doc());
+        return commitDocs(auth, [stockW(P, 'BOD', 100), productW(P), moveW(P, id, { qtyDelta: num(-1), isReversal: bool(true) }),
+          { path: `${P}/stock-documents/${id}`, mask: true, fields: { status: str('void'), voidedAt: ts,
+            voidedBy: str(uid), voidReason: str('Error') } }]);
+      }],
+      ['guarda una toma física en borrador', 'C', async ({ auth, cid, uid }) => {
+        const P = `companies/${cid}`, id = uniq('tf');
+        return commitDocs(auth, [{ path: `${P}/counters/stockDocuments`, fields: { physicalCount: num(9) }, mask: true },
+          { path: `${P}/stock-documents/${id}`, create: true, fields: draft(uid) }]);
+      }],
+      ['«Tomar acción» en una toma física', 'C', async ({ auth, cid, uid }) => {
+        const P = `companies/${cid}`, id = uniq('tf');
+        await seed(`${P}/stock-documents`, id, draft('otro'));
+        return commitDocs(auth, [stockW(P, 'BOD', 101), productW(P), moveW(P, id),
+          { path: `${P}/stock-documents/${id}`, mask: true, fields: { status: str('applied'), lines: arr([linea]),
+            appliedAt: ts, appliedBy: str(uid), updatedAt: ts } }]);
+      }],
+      ['borra un borrador de toma física', 'D', async ({ auth, cid }) => {
+        const P = `companies/${cid}`, id = uniq('tf');
+        await seed(`${P}/stock-documents`, id, draft('otro'));
+        return del(`${P}/stock-documents/${id}`, auth);
+      }],
+      ['crea un traspaso (con el contador)', 'C', async ({ auth, cid, uid }) => {
+        const P = `companies/${cid}`, id = uniq('tr');
+        return commitDocs(auth, [{ path: `${P}/counters/stockDocuments`, fields: { transfer: num(9) }, mask: true },
+          { path: `${P}/stock-transfers/${id}`, create: true, fields: transfer(uid) }]);
+      }],
+      ['edita un borrador de traspaso', 'E', async ({ auth, cid }) => {
+        const P = `companies/${cid}`, id = uniq('tr');
+        await seed(`${P}/stock-transfers`, id, transfer('otro'));
+        return patch(`${P}/stock-transfers/${id}`, auth, { notes: str('Reposición'), lines: arr([map({ productId: str('pp'), qty: num(2) })]) });
+      }],
+      ['aplica un traspaso (dos bodegas + dos movimientos)', 'C', async ({ auth, cid, uid }) => {
+        const P = `companies/${cid}`, id = uniq('tr');
+        await seed(`${P}/stock-transfers`, id, transfer('otro'));
+        return commitDocs(auth, [stockW(P, 'BOD', 99), stockW(P, 'BOD2', 1),
+          moveW(P, id, { type: str('transfer_out') }), moveW(P, id, { type: str('transfer_in') }),
+          { path: `${P}/stock-transfers/${id}`, mask: true, fields: { status: str('RECEIVED'), receivedBy: str(uid), receivedAt: ts } }]);
+      }],
+      ['genera la guía de un traspaso (waybillId)', 'C', async ({ auth, cid }) => {
+        const P = `companies/${cid}`, id = uniq('tr');
+        await seed(`${P}/stock-transfers`, id, transfer('otro'));
+        return patch(`${P}/stock-transfers/${id}`, auth, { waybillId: str('g1'), updatedAt: ts });
+      }],
+      ['cancela un borrador de traspaso', 'E', async ({ auth, cid, uid }) => {
+        const P = `companies/${cid}`, id = uniq('tr');
+        await seed(`${P}/stock-transfers`, id, transfer('otro'));
+        return patch(`${P}/stock-transfers/${id}`, auth, { status: str('CANCELLED'), cancelReason: str('No va'),
+          cancelledBy: str(uid), cancelledAt: ts });
+      }],
+      ['encarga un recálculo de costos', 'E', async ({ auth, cid, uid }) =>
+        create(`companies/${cid}/cost-recalc-jobs`, uniq('job'), auth, { status: str('pending'), scope: str('all'), createdBy: str(uid) })],
+      ['cancela un recálculo de costos', 'E', async ({ auth, cid }) => {
+        const P = `companies/${cid}`, id = uniq('job');
+        await seed(`${P}/cost-recalc-jobs`, id, { status: str('pending'), scope: str('all'), createdBy: str('otro') });
+        return patch(`${P}/cost-recalc-jobs/${id}`, auth, { status: str('cancelled'), cancelledAt: ts });
+      }],
+      ['guarda la ubicación en bodega (repisa, fila, columna)', 'E', async ({ auth, cid }) =>
+        patch(`companies/${cid}/products/pp/stocks/BOD`, auth, { location: str(uniq('A')), shelf: str(uniq('s')), row: str('3'), column: str('4') })],
+      ['corrige las existencias desde el kardex', 'E', async ({ auth, cid }) => {
+        const P = `companies/${cid}`;
+        return commitDocs(auth, [
+          { path: `${P}/products/pp/stocks/BOD`, fields: { qty: num(100), available: num(100), recountedAt: tsN() }, mask: true },
+          productW(P, { stockRecountedAt: tsN() })]);
+      }],
+    ];
+    for (const [rol, w] of Object.entries(who)) {
+      for (const [accion, perm, run] of acciones) {
+        const puede = w.perms.includes(perm);
+        await expectStatus(`permisos de inventario: ${rol} ${puede ? 'SÍ' : 'NO'} ${accion}`, await run(w), puede ? S.OK : S.DENIED);
+      }
+    }
+
+    // Lo de siempre sigue valiendo para un rol con permiso: solo cambia QUIÉN.
+    const k5 = who['cajero con permiso (c5)'];
+    const t5 = who['contador con stock.create (c5)'];
+    // «Aplicar costos» sin costPrice: stock.edit. (El vendedor edita el artículo
+    // entero por su propia regla, con o sin permiso de inventario: no entra aquí.)
+    const aplicarCostos = ({ auth, cid }) =>
+      patch(`companies/${cid}/products/pp`, auth, { averageCost: num(seq + 0.5), costRecalculatedAt: tsN(), updatedAt: tsN() });
+    for (const [rol, ok] of [['admin (c5)', true], ['cajero con permiso (c5)', true], ['cajero sin permiso (c1, matriz)', false],
+      ['contador con stock.create (c5)', false], ['contador por defecto (c1)', false], ['rol de plataforma bodeguero (c1)', false],
+      ['solo lectura (c5)', false]]) {
+      await expectStatus(`permisos de inventario: ${rol} ${ok ? 'SÍ' : 'NO'} «Aplica costos» (averageCost)`,
+        await aplicarCostos(who[rol]), ok ? S.OK : S.DENIED);
+    }
+    const sdAplicado = async () => { const id = uniq('sd'); await seed('companies/c5/stock-documents', id, doc()); return id; };
+    await expectStatus('permisos de inventario: el cajero con permiso NO anula sin motivo',
+      await patch(`companies/c5/stock-documents/${await sdAplicado()}`, k5.auth,
+        { status: str('void'), voidedAt: ts, voidedBy: str('k5'), voidReason: str(' ') }), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO anula a nombre de otro',
+      await patch(`companies/c5/stock-documents/${await sdAplicado()}`, k5.auth,
+        { status: str('void'), voidedAt: ts, voidedBy: str('otro'), voidReason: str('x') }), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO cambia las líneas de un aplicado',
+      await patch(`companies/c5/stock-documents/${await sdAplicado()}`, k5.auth, { lines: arr([]) }), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO borra un aplicado',
+      await del(`companies/c5/stock-documents/${await sdAplicado()}`, k5.auth), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO aplica 151 líneas',
+      await create('companies/c5/stock-documents', uniq('sd'), k5.auth,
+        doc({ lines: arr(Array.from({ length: 151 }, (_, i) => map({ productId: str(`q${i}`), qtyDelta: num(1) }))) })), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO escribe journalEntryId',
+      await create('companies/c5/stock-documents', uniq('sd'), k5.auth, doc({ journalEntryId: str('je') })), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO pone un campo ajeno en el contador',
+      await patch('companies/c5/counters/stockDocuments', k5.auth, { invoices: num(1) }), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO borra el contador',
+      await del('companies/c5/counters/stockDocuments', k5.auth), S.DENIED);
+    await seed('companies/c5/stock-movements', 'mvFijo', { qtyDelta: num(1) });
+    await expectStatus('permisos de inventario: el cajero con permiso NO edita el kardex',
+      await patch('companies/c5/stock-movements/mvFijo', k5.auth, { qtyDelta: num(9) }), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO borra el kardex',
+      await del('companies/c5/stock-movements/mvFijo', k5.auth), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO borra existencias',
+      await del('companies/c5/products/pp/stocks/BOD2', k5.auth), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO borra un traspaso',
+      await del('companies/c5/stock-transfers/x', k5.auth), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO encarga un recálculo a nombre de otro',
+      await create('companies/c5/cost-recalc-jobs', uniq('job'), k5.auth, { status: str('pending'), scope: str('all'), createdBy: str('otro') }), S.DENIED);
+    await expectStatus('permisos de inventario: el cajero con permiso NO cambia el precio (es catálogo)',
+      await patch('companies/c5/products/pp', k5.auth, { salePrice: num(1) }), S.DENIED);
+    await expectStatus('permisos de inventario: ni el precio junto con el stock',
+      await patch('companies/c5/products/pp', k5.auth, { stockQty: num(1), salePrice: num(1) }), S.DENIED);
+    await expectStatus('permisos de inventario: el contador con stock.create sí mueve stockQty y averageCost',
+      await patch('companies/c5/products/pp', t5.auth, { stockQty: num(98), stockAvailable: num(98), averageCost: num(3) }), S.OK);
+    await expectStatus('permisos de inventario: «Corregir stock» (stockRecountedAt) sin stock.edit, no (contador con stock.create)',
+      await patch('companies/c5/products/pp', t5.auth, { stockQty: num(97), stockRecountedAt: tsN() }), S.DENIED);
+    await expectStatus('permisos de inventario: la ubicación en bodega sin stock.edit, no (contador con stock.create)',
+      await patch('companies/c5/products/pp/stocks/BOD', t5.auth, { shelf: str('Z9') }), S.DENIED);
+    await expectStatus('permisos de inventario: «Corregir stock» en la bodega (recountedAt) sin stock.edit, no',
+      await patch('companies/c5/products/pp/stocks/BOD', t5.auth, { qty: num(5), recountedAt: tsN() }), S.DENIED);
+    await expectStatus('permisos de inventario: con stock.create crea la bodega con la ubicación vacía',
+      await create('companies/c5/products/pp/stocks', 'BOD9', t5.auth, { warehouseCode: str('BOD9'), qty: num(1), available: num(1), location: str('') }), S.OK);
+    await expectStatus('permisos de inventario: con stock.create, la bodega nueva con ubicación, no',
+      await create('companies/c5/products/pp/stocks', 'BOD8', t5.auth, { warehouseCode: str('BOD8'), qty: num(1), location: str('Pasillo 3') }), S.DENIED);
+    await expectStatus('permisos de inventario: «Aplicar costos» con costPrice sin products.edit, no (cajero con stock.edit)',
+      await patch('companies/c5/products/pp', k5.auth, { averageCost: num(7), costPrice: num(7), costRecalculatedAt: tsN() }), S.DENIED);
+    await seed('companies/c5/roles', 'costos', { type: str('custom'), permissions: list(['stock.view', 'stock.edit', 'products.edit']) });
+    const costos5 = token({ uid: 'cs5', role: 'costos', companyId: 'c5' });
+    await expectStatus('permisos de inventario: «Aplicar costos» con costPrice, con stock.edit + products.edit',
+      await patch('companies/c5/products/pp', costos5, { averageCost: num(8), costPrice: num(8), costRecalculatedAt: tsN(), updatedAt: tsN() }), S.OK);
+    await expectStatus('permisos de inventario: con stock.edit + products.edit, el precio de venta NO',
+      await patch('companies/c5/products/pp', costos5, { costPrice: num(9), salePrice: num(9) }), S.DENIED);
+    await expectStatus('permisos de inventario: «Aplicar costos» con costPrice, el vendedor por defecto',
+      await patch('companies/c1/products/pp', seller, { averageCost: num(6), costPrice: num(6), costRecalculatedAt: tsN() }), S.OK);
+    await expectStatus('permisos de inventario: un cajero de otra empresa NO usa los roles de c5',
+      await create('companies/c5/stock-documents', uniq('sd'), token({ uid: 'x', role: 'cashier', companyId: 'c2' }), doc()), S.DENIED);
+    await expectStatus('permisos de inventario: sin rol en el token, no',
+      await create('companies/c5/stock-documents', uniq('sd'), token({ uid: 'nr', companyId: 'c5' }), doc()), S.DENIED);
+
+    // Los roles de la empresa: hasStockPerm() los lee, así que solo el admin los escribe.
+    await expectStatus('roles de empresa: el cajero lee el suyo',
+      await req('companies/c5/roles/cashier', k5.auth), S.OK);
+    await expectStatus('roles de empresa: otra empresa no los lee',
+      await req('companies/c5/roles/cashier', ajeno), S.DENIED);
+    await expectStatus('roles de empresa: el cajero NO se da permisos',
+      await patch('companies/c1/roles/cashier', cashier, { permissions: list(['stock.create']) }), S.DENIED);
+    await expectStatus('roles de empresa: el cajero con permiso NO se da más',
+      await patch('companies/c5/roles/accountant', k5.auth, { permissions: list(['stock.delete']) }), S.DENIED);
+    await expectStatus('roles de empresa: el vendedor NO crea un rol (antes lo dejaba la regla por defecto)',
+      await create('companies/c1/roles', 'cashier', seller, { permissions: list(['stock.create']) }), S.DENIED);
+    await expectStatus('roles de empresa: el contador NO los edita',
+      await patch('companies/c5/roles/accountant', t5.auth, { permissions: list(['stock.view', 'stock.create', 'stock.delete']) }), S.DENIED);
+    await expectStatus('roles de empresa: el admin de otra empresa NO los edita',
+      await patch('companies/c5/roles/cashier', ajeno, { permissions: list([]) }), S.DENIED);
+    await expectStatus('roles de empresa: el admin los edita (Perfiles y roles)',
+      await patch('companies/c5/roles/accountant', who['admin (c5)'].auth,
+        { permissions: list(['stock.view', 'stock.create', 'purchases.view', 'products.create']) }), S.OK);
+    await expectStatus('roles de empresa: el admin crea un rol propio',
+      await create('companies/c5/roles', 'bodega', who['admin (c5)'].auth, { type: str('custom'), permissions: list(['stock.view', 'stock.edit']) }), S.OK);
+    const bodega5 = { auth: token({ uid: 'bg5', role: 'bodega', companyId: 'c5' }), cid: 'c5', uid: 'bg5' };
+    await expectStatus('roles de empresa: un rol propio con stock.edit edita notas',
+      await acciones[1][2](bodega5), S.OK);
+    await expectStatus('roles de empresa: el mismo rol propio NO aplica (sin stock.create)',
+      await acciones[0][2](bodega5), S.DENIED);
+    await expectStatus('roles de empresa: un rol de empresa manda sobre la matriz (el admin le quita stock al vendedor de c5)',
+      await acciones[0][2](who['vendedor sin permiso (c5)']), S.DENIED);
+
+    // Un rol 'custom' de /roles no cuenta: lo puede crear el admin de cualquier empresa.
+    await expectStatus('roles de plataforma: el admin de otra empresa crea /roles/cashier (custom)',
+      await create('roles', 'cashier', ajeno, { type: str('custom'), permissions: list(['stock.view', 'stock.create', 'stock.edit', 'stock.delete']) }), S.OK);
+    await expectStatus('roles de plataforma: aun así el cajero de c1 NO aplica (un custom de /roles no cuenta)',
+      await acciones[0][2](who['cajero sin permiso (c1, matriz)']), S.DENIED);
+    await expectStatus('roles de plataforma: el cajero con rol de empresa (c5) sigue pudiendo',
+      await acciones[0][2](k5), S.OK);
+
+    // Importación de Artículos con existencias: artículo con stockQty > 0, su
+    // bodega y el movimiento «Carga inicial por importación», en el mismo lote.
+    const importar = async ({ auth, cid }, n, qty = 5) => {
+      const P = `companies/${cid}`, writes = [];
+      for (let i = 0; i < n; i++) {
+        const pid = uniq('imp');
+        writes.push({ path: `${P}/products/${pid}`, create: true, fields: { sku: str(pid), name: str('Importado'),
+          stockQty: num(qty), stockAvailable: num(qty), averageCost: num(1), trackStock: bool(true) } });
+        writes.push({ path: `${P}/products/${pid}/stocks/BOD`, create: true,
+          fields: { warehouseCode: str('BOD'), qty: num(qty), available: num(qty), reserved: num(0) } });
+        writes.push({ path: `${P}/stock-movements/${uniq('im')}`, create: true, fields: { type: str('adjustment'),
+          productId: str(pid), qtyDelta: num(qty), reason: str('Carga inicial por importación') } });
+      }
+      return commitDocs(auth, writes);
+    };
+    await expectStatus('importación: el cajero con stock.create crea artículos con existencias (1 fila)',
+      await importar(k5, 1), S.OK);
+    await expectStatus('importación: el cajero sin stock.create, con existencias, no',
+      await importar(who['cajero sin permiso (c1, matriz)'], 1), S.DENIED);
+    await expectStatus('importación: el cajero sin stock.create, sin existencias, sí (solo el artículo)',
+      await create('companies/c1/products', uniq('imp'), cashier, { sku: str('IMP-0'), name: str('X'), stockQty: num(0) }), S.OK);
+    await expectStatus('importación: el contador por defecto, con existencias, no',
+      await importar(who['contador por defecto (c1)'], 1), S.DENIED);
+    await expectStatus('importación: solo lectura no crea artículos',
+      await importar(who['solo lectura (c5)'], 1), S.DENIED);
+    await expectStatus('importación: lote de 450 escrituras (150 artículos), el cajero con permiso',
+      await importar(k5, 150), S.OK);
+    await expectStatus('importación: lote de 450 escrituras, el contador con stock.create',
+      await importar(t5, 150), S.OK);
+    await expectStatus('importación: lote de 450 escrituras, el rol de plataforma bodeguero NO (no crea artículos)',
+      await importar(who['rol de plataforma bodeguero (c1)'], 150), S.DENIED);
+
+    // Transacciones completas de Conectate: el límite de get()/exists() de las
+    // reglas es 20 por transacción. El rol se lee una vez (Firestore lo cachea).
+    const N = 150;
+    for (const cid of ['c1', 'c5']) {
+      for (let i = 0; i < N; i++) {
+        await seed(`companies/${cid}/products`, `big${i}`, { sku: str(`B-${i}`), name: str('Grande'), stockQty: num(0) });
+      }
+    }
+    // Las negadas con menos líneas: con 450 escrituras el emulador corta la
+    // respuesta de error (500 RST_STREAM) en vez de devolver el 403.
+    const big = async ({ auth, cid }, n = N) => {
+      const P = `companies/${cid}`, id = uniq('big'), lines = [], writes = [];
+      for (let i = 0; i < n; i++) {
+        lines.push(map({ productId: str(`big${i}`), qty: num(1), qtyDelta: num(1) }));
+        writes.push({ path: `${P}/products/big${i}/stocks/BOD`, fields: { qty: num(1), available: num(1) }, mask: true });
+        writes.push({ path: `${P}/products/big${i}`, mask: true,
+          fields: { stockQty: num(1), stockAvailable: num(1), averageCost: num(1), updatedAt: ts } });
+        writes.push({ path: `${P}/stock-movements/${uniq('bm')}`, create: true,
+          fields: { type: str('adjustment'), productId: str(`big${i}`), qtyDelta: num(1), sourceDocId: str(id) } });
+      }
+      writes.push({ path: `${P}/counters/stockDocuments`, fields: { receipt: num(99) }, mask: true });
+      writes.push({ path: `${P}/stock-documents/${id}`, create: true, fields: doc({ lines: arr(lines) }) });
+      return commitDocs(auth, writes);
+    };
+    await expectStatus(`transacción de ${N} líneas (${3 * N + 2} escrituras): el cajero con permiso (rol de empresa)`,
+      await big(k5), S.OK);
+    await expectStatus(`transacción de ${N} líneas: el contador con stock.create`,
+      await big(t5), S.OK);
+    await expectStatus(`transacción de ${N} líneas: el admin (sin leer roles)`,
+      await big(who['admin (c5)']), S.OK);
+    await expectStatus(`transacción de ${N} líneas: el rol de plataforma bodeguero (2 documentos de rol)`,
+      await big(who['rol de plataforma bodeguero (c1)']), S.OK);
+    // La matriz ya no da inventario a nadie que no sea admin: el camino de
+    // «2 exists sin documento» se comprueba negando, con pocas líneas (con
+    // 450 escrituras denegadas el emulador corta con 500 RST_STREAM).
+    await expectStatus('transacción de 10 líneas: el vendedor por la matriz, no (2 exists sin documento)',
+      await big(who['vendedor por defecto (c1)'], 10), S.DENIED);
+    await expectStatus('transacción de 10 líneas: el cajero sin permiso, no',
+      await big(who['cajero sin permiso (c1, matriz)'], 10), S.DENIED);
+    await expectStatus('transacción de 10 líneas: el vendedor al que se lo quitaron, no',
+      await big(who['vendedor sin permiso (c5)'], 10), S.DENIED);
+    // Traspaso de 100 líneas: 2 bodegas y 2 movimientos por línea (401 escrituras).
+    const bigTransfer = async ({ auth, cid, uid }, n = 100) => {
+      const P = `companies/${cid}`, id = uniq('btr'), writes = [];
+      const tl = Array.from({ length: n }, (_, i) => map({ productId: str(`big${i}`), qty: num(1) }));
+      await seed(`${P}/stock-transfers`, id, transfer('otro', { lines: arr(tl) }));
+      for (let i = 0; i < n; i++) {
+        writes.push({ path: `${P}/products/big${i}/stocks/BOD`, fields: { qty: num(0), available: num(0) }, mask: true });
+        writes.push({ path: `${P}/products/big${i}/stocks/BOD2`, fields: { qty: num(1), available: num(1) }, mask: true });
+        for (const t of ['transfer_out', 'transfer_in']) {
+          writes.push({ path: `${P}/stock-movements/${uniq('bt')}`, create: true,
+            fields: { type: str(t), productId: str(`big${i}`), qtyDelta: num(1), sourceDocId: str(id) } });
+        }
+      }
+      writes.push({ path: `${P}/stock-transfers/${id}`, mask: true, fields: { status: str('RECEIVED'), receivedBy: str(uid), receivedAt: ts } });
+      return commitDocs(auth, writes);
+    };
+    await expectStatus('traspaso de 100 líneas (401 escrituras): el cajero con permiso',
+      await bigTransfer(k5), S.OK);
+    await expectStatus('traspaso de 100 líneas: el contador con solo stock.create',
+      await bigTransfer(t5), S.OK);
+    await expectStatus('traspaso de 5 líneas: el cajero sin permiso, no',
+      await bigTransfer(who['cajero sin permiso (c1, matriz)'], 5), S.DENIED);
+  }
   report();
 })();

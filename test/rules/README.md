@@ -25,10 +25,31 @@ pruebas de «protecciones» fijan justamente eso.
 ## Storage
 
 `storage.rules` tiene sus propias pruebas (el logo de la empresa en
-`companies/{cid}/branding/`), con su configuración (`firebase.storage-rules-test.json`,
+`companies/{cid}/branding/`, imágenes de artículos, adjuntos de inventario y
+archivos solo del servidor). Suben en multipart, como el SDK: en una subida
+simple el emulador deja `request.resource.contentType` vacío, con su configuración (`firebase.storage-rules-test.json`,
 puerto **9299**):
 
 ```bash
-firebase emulators:exec -c firebase.storage-rules-test.json --only storage \
+firebase emulators:exec --only firestore,storage \
   --project demo-facturaec "node test/rules/storage-test.js"
 ```
+
+Desde el 2026-12-23 los adjuntos de inventario leen los roles en Firestore
+(`firestore.get()` desde `storage.rules`, igual que `hasStockPerm()` de
+`firestore.rules`), así que hacen falta **los dos** emuladores. Con el
+`firebase.json` del repo (puertos por defecto 8080 y 9199): la configuración
+propia no puede apuntar a reglas fuera de su carpeta. Solo con Storage
+(`-c firebase.storage-rules-test.json --only storage`) fallan los casos que leen
+roles.
+
+## Permisos de inventario por rol
+
+Las reglas de inventario (`stock-documents`, `stock-transfers`,
+`counters/stockDocuments`, `products/{id}/stocks`, `stock-movements`, la parte
+de stock de `products` y `cost-recalc-jobs`) dejan al admin y al rol que tenga
+el permiso (`stock.create`, `stock.edit`, `stock.delete`) según
+`companies/{cid}/roles/{rol}` → `roles/{rol}` (solo tipo `system`) → matriz por
+defecto. Las pruebas «permisos de inventario» recorren cada acción con cada
+rol, y las de «transacción de 150 líneas» comprueban el límite de 20
+`get()`/`exists()` por transacción (el emulador lo aplica).

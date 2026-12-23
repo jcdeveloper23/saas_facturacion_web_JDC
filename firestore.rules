@@ -330,8 +330,328 @@ service cloud.firestore {
         // Pago de roles y anticipos a empleados (NOMINA_PAGOS.md, 2026-11-18).
         'payrollPayments', 'payrollAdvances',
         // Vacaciones (registro de días, NOMINA_DECIMOS.md).
-        'payrollVacations'
+        'payrollVacations',
+        // Inventario de Conectate (2026-12-23): documentos de ingreso, egreso
+        // y toma física, unidades, registro de cambios de precio y guías de
+        // remisión.
+        'stock-documents', 'units', 'price-changes', 'waybills',
+        // Trabajos de recálculo de costos (2026-12-23).
+        'cost-recalc-jobs',
+        // Roles de la empresa (Perfiles y roles): desde el 2026-12-23 las
+        // reglas de inventario leen sus permisos (hasStockPerm).
+        'roles'
       ];
+    }
+
+    // ─── Permisos de inventario por rol (2026-12-23) ─────────────────────
+    // Quién mueve inventario: el admin siempre; los demás roles, si su rol
+    // tiene el permiso. Misma resolución que la web (PermissionsService.
+    // _loadRolePermissions) y Conectate (effectivePermissions):
+    //   1. companies/{cid}/roles/{rol}.permissions  (Perfiles y roles)
+    //   2. si no existe, roles/{rol}.permissions    (rol de plataforma)
+    //   3. si no existe ninguno, la matriz por defecto (defaultStockPerms).
+    // Diferencia a propósito con la web: del paso 2 solo vale un rol de tipo
+    // 'system'. Los 'custom' de /roles los puede crear el admin de CUALQUIER
+    // empresa (match /roles); si contaran, uno de otra empresa crearía
+    // /roles/cashier y daría inventario a los cajeros de todas.
+    //
+    // Coste: a lo sumo 2 documentos distintos (el rol de la empresa y el de
+    // plataforma), los mismos en todas las escrituras de una transacción, y
+    // Firestore los cachea dentro de la petición: una transacción de 450
+    // escrituras cuenta 1 o 2 accesos de los 20 permitidos. El admin no lee
+    // nada (isAdmin() va primero y corta).
+    // El rol sale del token: un rol nuevo entra al volver a iniciar sesión.
+
+    // Matriz por defecto: espejo de stock (y products.edit, que pide «Aplicar
+    // costos» para costPrice) en ROLE_MATRIX (permissions.service.ts) y
+    // roleMatrix (Conectate, facturaec_access.dart). Solo el vendedor mueve
+    // inventario sin documento de rol; cajero, contador y solo lectura, ver.
+    function defaultStockPerms(role) {
+      return role == 'seller' ? ['stock.view', 'products.edit'] : ['stock.view'];
+    }
+
+    function stockRolePerms(companyId) {
+      let role = request.auth.token.get('role', '');
+      let companyRole = /databases/$(database)/documents/companies/$(companyId)/roles/$(role);
+      let platformRole = /databases/$(database)/documents/roles/$(role);
+      return role == '' ? []
+           : exists(companyRole) ? get(companyRole).data.get('permissions', [])
+           : (exists(platformRole) && get(platformRole).data.get('type', '') == 'system')
+             ? get(platformRole).data.get('permissions', [])
+           : defaultStockPerms(role);
+    }
+
+    // perms: lista de permisos; basta uno.
+    function hasStockPerm(companyId, perms) {
+      return isAdmin() || stockRolePerms(companyId).hasAny(perms);
+    }
+
+    // perms: lista de permisos; hacen falta todos.
+    function hasAllStockPerms(companyId, perms) {
+      return isAdmin() || stockRolePerms(companyId).hasAll(perms);
+    }
+
+    // products/{id}/stocks/{bodega}. Mover existencias (stock.create o
+    // stock.delete): cantidades y la ficha de la bodega al crearla, con la
+    // ubicación vacía. La ubicación (location, shelf, row, column) y
+    // «Corregir stock desde el kardex» (recountedAt), stock.edit, que puede
+    // todo lo de este documento.
+    function warehouseStockWriteOk(companyId) {
+      let d = request.resource.data;
+      let k = resource == null ? d.keys() : d.diff(resource.data).affectedKeys();
+      return (!k.hasAny(['shelf', 'row', 'column', 'recountedAt'])
+              && (!k.hasAny(['location']) || d.get('location', '') == '')
+              && hasStockPerm(companyId, ['stock.create', 'stock.delete']))
+          || hasStockPerm(companyId, ['stock.edit']);
+    }
+
+    // La parte de stock del artículo, para quien mueve inventario sin poder
+    // editar el catálogo (cajero o contador con el permiso). Solo esos campos:
+    // - aplicar o anular un movimiento (stock.create / stock.delete):
+    //   existencias y costo promedio;
+    // - stock.edit: «Corregir stock desde el kardex» (stock_recount.dart:
+    //   stockQty, stockAvailable, stockRecountedAt) y «Aplicar costos»
+    //   (cost_recalc_now_screen.dart: averageCost, costRecalculatedAt);
+    // - costPrice, que es del catálogo, además con products.edit.
+    function productStockUpdateOk(companyId) {
+      let k = request.resource.data.diff(resource.data).affectedKeys();
+      return (k.hasOnly(['stockQty', 'stockAvailable', 'averageCost', 'updatedAt'])
+              && hasStockPerm(companyId, ['stock.create', 'stock.delete']))
+          || (k.hasOnly(['stockQty', 'stockAvailable', 'stockRecountedAt', 'averageCost',
+                         'costRecalculatedAt', 'updatedAt'])
+              && hasStockPerm(companyId, ['stock.edit']))
+          || (k.hasOnly(['averageCost', 'costPrice', 'costRecalculatedAt', 'updatedAt'])
+              && hasAllStockPerms(companyId, ['stock.edit', 'products.edit']));
+    }
+
+    // ─── Documentos de inventario (stock-documents, 2026-12-23) ─────────
+    // Los escribe solo el servidor (asiento contable y su reversa), ni al
+    // crear ni al actualizar.
+    function stockDocServerKeys() {
+      return ['journalEntryId', 'reversalEntryId', 'accountingError',
+              'accountingSkipped', 'reversalError'];
+    }
+
+    // Adjuntos: hasta 10 (los sube Conectate a Storage antes de guardar).
+    function stockDocAttachmentsOk(d) {
+      return !('attachments' in d) || (d.attachments is list && d.attachments.size() <= 10);
+    }
+
+    // Alta: aplicado (ingreso, egreso o toma) con hasta 150 líneas, o la toma
+    // física guardada en borrador: sin líneas aplicadas y hasta 1000 contadas.
+    function stockDocCreateOk() {
+      let d = request.resource.data;
+      return d.get('type', '') in ['receipt', 'issue', 'physicalCount']
+          && !d.keys().hasAny(stockDocServerKeys())
+          && d.get('lines', null) is list
+          && stockDocAttachmentsOk(d)
+          && ((d.get('status', '') == 'applied' && d.lines.size() <= 150)
+              || (d.get('status', '') == 'draft'
+                  && d.type == 'physicalCount'
+                  && d.lines.size() == 0
+                  && d.get('countedLines', null) is list
+                  && d.countedLines.size() <= 1000));
+    }
+
+    // «Editar datos»: lo que no mueve stock, en cualquier estado.
+    function stockDocInfoUpdateOk() {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys()
+               .hasOnly(['notes', 'reason', 'attachments', 'updatedAt', 'updatedBy'])
+          && stockDocAttachmentsOk(d);
+    }
+
+    // Anular un aplicado (los movimientos inversos van en la misma
+    // transacción) o un borrador. Solo esos campos, con motivo.
+    function stockDocVoidOk() {
+      let d = request.resource.data;
+      return resource.data.get('status', '') in ['applied', 'draft']
+          && d.get('status', '') == 'void'
+          && d.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'voidedAt', 'voidedBy', 'voidedByName', 'voidReason'])
+          && d.get('voidReason', '') is string
+          && d.get('voidReason', '').trim().size() > 0
+          && d.get('voidedBy', '') == request.auth.uid;
+    }
+
+    // Lo que no cambia de un borrador de toma física al guardarlo o aplicarlo.
+    function stockDocDraftKeepsIdentity() {
+      let d = request.resource.data;
+      return resource.data.get('status', '') == 'draft'
+          && d.get('type', '') == resource.data.get('type', '')
+          && d.get('number', '') == resource.data.get('number', '')
+          && d.get('warehouseCode', '') == resource.data.get('warehouseCode', '');
+    }
+
+    // Guardar otra vez la toma (varias personas cuentan la misma): sigue en
+    // borrador, sin líneas aplicadas y con hasta 1000 artículos contados.
+    function stockDocDraftSaveOk() {
+      let d = request.resource.data;
+      return stockDocDraftKeepsIdentity()
+          && d.get('status', '') == 'draft'
+          && d.get('lines', []) is list && d.get('lines', []).size() == 0
+          && d.get('countedLines', null) is list
+          && d.countedLines.size() <= 1000
+          && stockDocAttachmentsOk(d);
+    }
+
+    // «Tomar acción»: el borrador pasa a aplicado con las diferencias en
+    // `lines` (hasta 150), en la transacción que mueve el stock y el kardex.
+    function stockDocDraftApplyOk() {
+      let d = request.resource.data;
+      return stockDocDraftKeepsIdentity()
+          && d.get('status', '') == 'applied'
+          && d.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'lines', 'totalCost', 'appliedAt', 'appliedBy',
+                         'appliedByName', 'updatedAt', 'updatedBy'])
+          && d.get('lines', null) is list
+          && d.lines.size() <= 150
+          && d.get('appliedBy', '') == request.auth.uid;
+    }
+
+    // ─── Recálculo de costos (cost-recalc-jobs, 2026-12-23) ─────────────
+    // El cliente solo encarga: estado, alcance y quién. El avance y los
+    // resultados son de runCostRecalcJob.
+    function costJobCreateOk() {
+      let d = request.resource.data;
+      return d.get('status', '') == 'pending'
+          && d.get('scope', '') in ['all', 'family', 'products']
+          && d.get('createdBy', '') == request.auth.uid
+          && !d.keys().hasAny(['startedAt', 'processedAt', 'total', 'processed', 'changed',
+                               'results', 'resultsTruncated', 'cursor', 'runs', 'error',
+                               'cancelledAt'])
+          && (d.scope != 'family' || (d.get('familyId', '') is string && d.get('familyId', '') != ''))
+          && (d.scope != 'products'
+              || (d.get('productIds', null) is list
+                  && d.productIds.size() > 0
+                  && d.productIds.size() <= 200));
+    }
+
+    // ─── Traspasos entre bodegas (stock-transfers, 2026-12-23) ──────────
+    // Nacen en borrador. Del borrador: editar (sigue DRAFT), aplicar
+    // (RECEIVED, en la transacción que mueve las dos bodegas) o cancelar
+    // (CANCELLED, con motivo). Y una sola vez, enlazar su guía de remisión.
+    function transferLinesOk(d) {
+      return d.get('lines', null) is list && d.lines.size() > 0 && d.lines.size() <= 100;
+    }
+
+    function transferDraftEditOk() {
+      let d = request.resource.data;
+      return resource.data.get('status', '') == 'DRAFT'
+          && d.get('status', '') == 'DRAFT'
+          && !d.diff(resource.data).affectedKeys()
+                .hasAny(['number', 'createdBy', 'createdByName', 'createdAt', 'waybillId'])
+          && transferLinesOk(d);
+    }
+
+    function transferApplyOk() {
+      let d = request.resource.data;
+      return resource.data.get('status', '') == 'DRAFT'
+          && d.get('status', '') == 'RECEIVED'
+          && d.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'receivedBy', 'receivedByName', 'receivedAt', 'updatedAt'])
+          && d.get('receivedBy', '') == request.auth.uid;
+    }
+
+    function transferCancelOk() {
+      let d = request.resource.data;
+      return resource.data.get('status', '') == 'DRAFT'
+          && d.get('status', '') == 'CANCELLED'
+          && d.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'cancelReason', 'cancelledBy', 'cancelledByName', 'cancelledAt', 'updatedAt'])
+          && d.get('cancelReason', '') is string
+          && d.get('cancelReason', '').trim().size() > 0;
+    }
+
+    function transferWaybillLinkOk() {
+      let d = request.resource.data;
+      return resource.data.get('status', '') in ['DRAFT', 'RECEIVED']
+          && resource.data.get('waybillId', '') == ''
+          && d.diff(resource.data).affectedKeys().hasOnly(['waybillId', 'updatedAt'])
+          && d.get('waybillId', '') is string
+          && d.get('waybillId', '') != '';
+    }
+
+    // counters/stockDocuments: un campo por tipo de documento de inventario.
+    function stockDocCounterKeysOk() {
+      return (resource == null
+                ? request.resource.data.keys()
+                : request.resource.data.diff(resource.data).affectedKeys())
+             .hasOnly(['receipt', 'issue', 'physicalCount', 'transfer']);
+    }
+
+    // Lista de precios del cliente (1 a 4), si la lleva.
+    function personaPriceListOk() {
+      let d = request.resource.data;
+      return !('priceList' in d) || (d.priceList is int && d.priceList >= 1 && d.priceList <= 4);
+    }
+
+    // ─── Guías de remisión (codDoc 06, 2026-12-23) ──────────────────────
+    // companies/{cid}/waybills. Conectate (y quien emita comprobantes: admin,
+    // contador, vendedor) la guarda en borrador, sin número; la callable
+    // emitWaybill la numera (counters/waybills), la pasa a 'issued' y el
+    // servidor firma, envía al SRI y arma el RIDE. Nada de eso desde el cliente.
+    function waybillServerKeys() {
+      return ['number', 'fullNumber', 'sequential', 'accessKey', 'codigoNumerico',
+              'sriStatus', 'sriError', 'authorizationNumber', 'authorizedAt',
+              'xmlUrl', 'pdfUrl', 'issuedAt', 'issuedBy', 'emailSentAt', 'emailError',
+              'emailSent', 'emailTo', 'rideStartedAt', 'pdfError', 'sriMessages',
+              'sriReceptionResponse', 'sriAuthorizationResponse'];
+    }
+
+    // Borrador nuevo: sin campos del servidor, sin anular.
+    function waybillCreateOk(companyId) {
+      let d = request.resource.data;
+      return d.get('status', '') == 'draft'
+          && d.get('isVoid', false) == false
+          && d.get('companyId', companyId) == companyId
+          && !d.keys().hasAny(waybillServerKeys());
+    }
+
+    // Editar: solo un borrador, que sigue siéndolo (emitir es de emitWaybill).
+    function waybillDraftUpdateOk(companyId) {
+      let d = request.resource.data;
+      return resource.data.get('status', '') == 'draft'
+          && d.get('status', '') == 'draft'
+          && d.get('isVoid', false) == false
+          && d.get('companyId', companyId) == companyId
+          && !d.diff(resource.data).affectedKeys().hasAny(waybillServerKeys());
+    }
+
+    // «Reenviar al SRI» una guía rechazada (o con datos inválidos): se borran
+    // sriStatus y sriError y el servidor la retoma con el mismo número, como
+    // la nota de débito. Nada más cambia, y nunca una autorizada.
+    function waybillRetryOk() {
+      let d = request.resource.data;
+      return resource.data.get('status', '') == 'issued'
+          && resource.data.get('sriStatus', '') in ['rejected', 'invalid_data']
+          && d.get('status', '') == 'issued'
+          && d.diff(resource.data).affectedKeys().hasOnly(['sriStatus', 'sriError', 'updatedAt', 'updatedBy'])
+          && d.get('sriStatus', null) == null
+          && d.get('sriError', null) == null;
+    }
+
+    // Borrar un borrador: también desde un punto de emisión permitido, que en
+    // un delete se mira en el documento que existe.
+    function waybillDeleteOk(companyId) {
+      let profile = /databases/$(database)/documents/companies/$(companyId)/company-users/$(request.auth.uid);
+      let allowed = exists(profile) ? get(profile).data.get('emissionPoints', []) : [];
+      let point = resource.data.get('seriesEstablishment', '') + '-' + resource.data.get('seriesEmissionPoint', '');
+      return resource.data.get('status', '') == 'draft'
+          && (isAdmin() || allowed.size() == 0 || point in allowed);
+    }
+
+    // ─── Combos (Conectate, 2026-12-23) ─────────────────────────────────
+    // Un combo no lleva existencias propias (las mueven sus componentes) y su
+    // lista de componentes tiene tope. Solo se mira si el artículo es combo.
+    function productComboOk() {
+      let d = request.resource.data;
+      return d.get('isCombo', false) != true
+          || (d.get('noStock', false) == true
+              && d.get('trackStock', false) == false
+              && d.get('comboItems', null) is list
+              && d.comboItems.size() > 0
+              && d.comboItems.size() <= 50);
     }
 
     // Nómina (D-N2): la leen solo el administrador y el contador de la empresa.
@@ -1064,6 +1384,7 @@ service cloud.firestore {
         // su empresa le deja emitir facturas, 2026-11-19).
         allow create: if isAuthenticated() && belongsToCompany(companyId)
                       && hasNoPayrollData()
+                      && personaPriceListOk()
                       && (canWrite() || accountantCreatesSupplier()
                           || accountantMayCreateCustomers(companyId));
         // Editar: admin y vendedor, y el contador sus proveedores. El cajero
@@ -1071,6 +1392,7 @@ service cloud.firestore {
         // las actualiza; antes canWrite() se lo dejaba con el SDK.
         allow update: if isAuthenticated() && belongsToCompany(companyId)
                       && hasNoPayrollData()
+                      && personaPriceListOk()
                       && (canEditMasterData() || accountantUpdatesSupplier());
         allow delete: if isAuthenticated() && belongsToCompany(companyId) && isAdmin();
       }
@@ -1101,21 +1423,36 @@ service cloud.firestore {
         // SDK podía crear y cambiar artículos (hallazgo del 2026-10-01). El POS
         // no escribe aquí: las existencias las mueve el servidor.
         allow create, update: if isAuthenticated() && belongsToCompany(companyId)
-                              && (isAdmin() || hasRole('seller'));
+                              && (isAdmin() || hasRole('seller'))
+                              && productComboOk();
         // El contador CREA el artículo que necesita para registrar su compra
         // (2026-10-07) y el cajero el que necesita para cobrar o facturar
-        // (2026-10-08), los dos sin existencias de entrada (las suma una
-        // compra o un ajuste). Editar y borrar el catálogo sigue siendo de otros.
+        // (2026-10-08), sin existencias de entrada (las suma una compra o un
+        // ajuste). Con stock.create sí, con existencias: la importación de
+        // Artículos crea en el mismo lote el artículo, su bodega y el
+        // movimiento «Carga inicial por importación» (2026-12-23). Editar y
+        // borrar el catálogo sigue siendo de otros.
         allow create: if isAuthenticated() && belongsToCompany(companyId)
                       && (isAccountant() || hasRole('cashier'))
-                      && request.resource.data.get('stockQty', 0) == 0;
+                      && productComboOk()
+                      && (request.resource.data.get('stockQty', 0) == 0
+                          || hasStockPerm(companyId, ['stock.create']));
+        // La parte de stock (existencias y costo), para quien mueve inventario
+        // con su permiso aunque no edite el catálogo (2026-12-23).
+        allow update: if isAuthenticated() && belongsToCompany(companyId)
+                      && productStockUpdateOk(companyId);
         allow delete: if isAuthenticated() && belongsToCompany(companyId) && isAdmin();
 
         // Product subcollections
         match /stocks/{warehouseCode} {
           allow read: if isAuthenticated() && belongsToCompany(companyId);
-          // Only admins can manually adjust stock; Cloud Functions also write here
-          allow write: if isAuthenticated() && belongsToCompany(companyId) && isAdmin();
+          // Existencias por bodega: las mueven ingreso, baja, toma física y
+          // traspaso (stock.create), su anulación (stock.delete), la ubicación
+          // y la corrección desde el kardex (stock.edit). Cloud Functions también.
+          // Borrar, solo el admin (2026-12-23). Ver warehouseStockWriteOk().
+          allow create, update: if isAuthenticated() && belongsToCompany(companyId)
+                                && warehouseStockWriteOk(companyId);
+          allow delete: if isAuthenticated() && belongsToCompany(companyId) && isAdmin();
         }
         match /suppliers/{supplierId} {
           allow read: if isAuthenticated() && belongsToCompany(companyId);
@@ -1145,9 +1482,19 @@ service cloud.firestore {
 
       match /stock-transfers/{id} {
         allow read: if isAuthenticated() && belongsToCompany(companyId);
-        allow create: if isAuthenticated() && belongsToCompany(companyId) && canWrite();
-        // Only admin can receive or cancel a transfer
-        allow update: if isAuthenticated() && belongsToCompany(companyId) && isAdmin();
+        // Nace en borrador, con hasta 100 líneas (Conectate, 2026-12-23).
+        // Lo crea el admin, o el rol con stock.create (ver hasStockPerm).
+        allow create: if isAuthenticated() && belongsToCompany(companyId)
+                      && request.resource.data.get('status', '') == 'DRAFT'
+                      && transferLinesOk(request.resource.data)
+                      && hasStockPerm(companyId, ['stock.create']);
+        // Editar o cancelar el borrador: stock.edit. Aplicarlo o enlazarle la
+        // guía: stock.create. Aplicado o cancelado, no cambia.
+        allow update: if isAuthenticated() && belongsToCompany(companyId)
+                      && (((transferDraftEditOk() || transferCancelOk())
+                           && hasStockPerm(companyId, ['stock.edit']))
+                          || ((transferApplyOk() || transferWaybillLinkOk())
+                              && hasStockPerm(companyId, ['stock.create'])));
         allow delete: if false; // audit trail
       }
 
@@ -1307,15 +1654,121 @@ service cloud.firestore {
                      && id != 'cashVouchers'
                      // El de las liquidaciones de compra, también solo el servidor (2026-11-05).
                      && id != 'purchaseSettlements'
-                     && (canWrite() || (isAccountant() && id in ['purchases', 'journal_entries', 'retentions', 'debitNotes'])
-                         // El contador numera sus NC si su empresa lo permite (2026-11-04).
-                         || (id == 'invoices' && accountantMayIssueCreditNotes(companyId) && counterSingleKeyWrite()));
+                     // El de las guías de remisión lo numera emitWaybill (2026-12-23).
+                     && id != 'waybills'
+                     // Los documentos de inventario los numera quien los aplica
+                     // (admin o rol con stock.create), en la misma transacción
+                     // (2026-12-23). Solo con sus campos: receipt, issue,
+                     // physicalCount y transfer.
+                     && (id == 'stockDocuments'
+                         ? (stockDocCounterKeysOk() && hasStockPerm(companyId, ['stock.create']))
+                         : (canWrite() || (isAccountant() && id in ['purchases', 'journal_entries', 'retentions', 'debitNotes'])
+                            // El contador numera sus NC si su empresa lo permite (2026-11-04).
+                            || (id == 'invoices' && accountantMayIssueCreditNotes(companyId) && counterSingleKeyWrite())));
+      }
+
+      // ─── Roles de la empresa (Perfiles y roles) ─────────────────────────
+      // companies/{cid}/roles/{rol}. Los siembra setupCompany (Admin SDK) y
+      // los edita el admin desde «Perfiles y roles». Hasta el 2026-12-23 caían
+      // en la regla por defecto, que deja escribir a vendedor y cajero; desde
+      // que hasStockPerm() lee sus permisos, un cajero se habría dado a sí
+      // mismo stock.create. Solo el admin de la empresa los escribe.
+      match /roles/{roleId} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId);
+        allow write: if isAuthenticated() && belongsToCompany(companyId) && isAdmin();
       }
 
       match /stock-movements/{id} {
         allow read: if isAuthenticated() && belongsToCompany(companyId);
-        allow create: if isAuthenticated() && belongsToCompany(companyId) && isAdmin();
+        // Los asientos del kardex: al aplicar (stock.create) y los inversos al
+        // anular (stock.delete). El admin siempre (2026-12-23).
+        allow create: if isAuthenticated() && belongsToCompany(companyId)
+                      && hasStockPerm(companyId, ['stock.create', 'stock.delete']);
         allow update, delete: if false; // immutable audit trail
+      }
+
+      // ─── Inventario de Conectate (2026-12-23) ───────────────────────────
+      // Ingreso, egreso y toma física. Se aplican en una transacción que
+      // también escribe products/{id}/stocks, el artículo, stock-movements y
+      // counters/stockDocuments, con el mismo permiso (hasStockPerm): el admin,
+      // o el rol al que se lo den en Perfiles y roles. Lo aplicado es parte del
+      // kardex: no se borra ni cambian sus líneas; se anula (con movimientos
+      // inversos) y se corrige con otro. Ver stockDocCreateOk() y los de
+      // update, arriba.
+      // Permisos: crear, guardar la toma y «Tomar acción», stock.create;
+      // editar datos (notas, motivo, adjuntos), stock.edit; anular y borrar un
+      // borrador, stock.delete.
+      match /stock-documents/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId);
+        allow create: if isAuthenticated() && belongsToCompany(companyId)
+                      && stockDocCreateOk()
+                      && hasStockPerm(companyId, ['stock.create']);
+        allow update: if isAuthenticated() && belongsToCompany(companyId)
+                      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(stockDocServerKeys())
+                      && ((stockDocInfoUpdateOk() && hasStockPerm(companyId, ['stock.edit']))
+                          || (stockDocVoidOk() && hasStockPerm(companyId, ['stock.delete']))
+                          || ((stockDocDraftSaveOk() || stockDocDraftApplyOk())
+                              && hasStockPerm(companyId, ['stock.create'])));
+        // Solo un borrador (toma física guardada): no movió nada.
+        allow delete: if isAuthenticated() && belongsToCompany(companyId)
+                      && resource.data.get('status', '') == 'draft'
+                      && hasStockPerm(companyId, ['stock.delete']);
+      }
+
+      // Recálculo de costo promedio en segundo plano (Conectate, 2026-12-23).
+      // El admin (o el rol con stock.edit) lo encarga en 'pending' y lo puede
+      // cancelar mientras esté pendiente o en curso; lo demás (avance,
+      // resultados, final) lo escribe runCostRecalcJob con el Admin SDK. Queda
+      // como historial: no se borra.
+      match /cost-recalc-jobs/{jobId} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId);
+        allow create: if isAuthenticated() && belongsToCompany(companyId)
+                      && costJobCreateOk()
+                      && hasStockPerm(companyId, ['stock.edit']);
+        allow update: if isAuthenticated() && belongsToCompany(companyId)
+                      && resource.data.get('status', '') in ['pending', 'running']
+                      && request.resource.data.get('status', '') == 'cancelled'
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledAt'])
+                      && hasStockPerm(companyId, ['stock.edit']);
+        allow delete: if false;
+      }
+
+      // Unidades de compra y venta. El id es el código (UND, CAJA…), que
+      // copian los artículos: no cambia después de creada.
+      match /units/{unitId} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId);
+        allow create: if isAuthenticated() && belongsToCompany(companyId)
+                      && (isAdmin() || hasRole('seller'))
+                      && unitId.matches('^[A-Z0-9_-]{1,8}$')
+                      && request.resource.data.get('code', '') == unitId;
+        allow update: if isAuthenticated() && belongsToCompany(companyId)
+                      && (isAdmin() || hasRole('seller'))
+                      && request.resource.data.get('code', '') == resource.data.get('code', unitId);
+        allow delete: if isAuthenticated() && belongsToCompany(companyId)
+                      && (isAdmin() || hasRole('seller'));
+      }
+
+      // Registro de los cambios masivos de precio: se escribe una vez.
+      match /price-changes/{id} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId);
+        allow create: if isAuthenticated() && belongsToCompany(companyId)
+                      && (isAdmin() || hasRole('seller'));
+        allow update, delete: if false;
+      }
+
+      // Guías de remisión: ver waybillCreateOk y compañía, arriba. Como las
+      // notas de débito: las leen y las hacen admin, contador y vendedor.
+      match /waybills/{docId} {
+        allow read: if canReadFiscalDoc(companyId);
+        allow create: if canCreateFiscalDoc(companyId)
+                      && waybillCreateOk(companyId)
+                      && canUseEmissionPoint(companyId);
+        allow update: if canCreateFiscalDoc(companyId)
+                      && sriAuthorizedGuard()
+                      && statusNotRolledBack()
+                      && canUseEmissionPoint(companyId)
+                      && (waybillDraftUpdateOk(companyId) || waybillRetryOk());
+        allow delete: if canCreateFiscalDoc(companyId) && waybillDeleteOk(companyId);
       }
 
       // ─── Retentions ──────────────────────────────────────────────────────
