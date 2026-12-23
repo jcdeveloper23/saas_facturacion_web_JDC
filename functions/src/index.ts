@@ -58,6 +58,10 @@ export { onDebitNoteEmit }       from './debit-notes/on-debit-note-emit';
 // Liquidación de compra (codDoc 03, 2026-11-05): vive en purchases.
 export { issuePurchaseSettlement }  from './purchases/settlement/issue-purchase-settlement';
 export { onPurchaseSettlementEmit } from './purchases/settlement/on-purchase-settlement-emit';
+// Guía de remisión (codDoc 06, 2026-12-23): vive en waybills; Conectate guarda el borrador.
+export { emitWaybill }      from './waybills/emit-waybill';
+export { onWaybillEmit }    from './waybills/on-waybill-emit';
+export { sendWaybillEmail } from './waybills/send-waybill-email';
 
 // POS
 export { onPosSaleComplete } from './pos/on-pos-sale-complete';
@@ -65,6 +69,10 @@ export { onPosSaleComplete } from './pos/on-pos-sale-complete';
 // Stock
 export { onInvoiceStock }    from './stock/on-invoice-stock';
 export { onPurchaseReceive } from './stock/on-purchase-receive';
+export { reprocessStock }    from './stock/reprocess-stock';
+// Inventario ola 3 (2026-12-23): asiento de Ingreso/Baja/Toma física y recálculo de costos en segundo plano.
+export { generateJournalEntryFromStockDocument } from './accounting/generate-journal-entry-from-stock-document';
+export { runCostRecalcJob }  from './stock/run-cost-recalc-job';
 
 // Marketplace
 export { onMarketplaceSettingsChange } from './marketplace/on-marketplace-settings-change';
