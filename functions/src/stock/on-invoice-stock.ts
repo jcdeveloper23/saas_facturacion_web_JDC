@@ -1,6 +1,7 @@
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import * as admin from 'firebase-admin';
 import { logger } from 'firebase-functions/v2';
+import { processInvoiceStock, readDefaultWarehouse } from './invoice-stock-core';
 
 /**
  * onInvoiceStock
@@ -12,14 +13,18 @@ import { logger } from 'firebase-functions/v2';
  * Handles two events:
  *
  *   EVENT 1 — Emission (any status → 'issued', stockProcessed not set)
- *     For each line with trackStock=true and noStock=false:
+ *     Combos (isCombo=true) are expanded first: each component moves
+ *     line.quantity × item.qty in the line's warehouse (no recursion).
+ *     For each line/component with trackStock=true and noStock=false:
  *       · Decrements ProductStock.qty / available
  *       · Decrements Product.stockQty / stockAvailable (aggregate)
  *       · Writes a StockMovement of type 'sale'
- *     Marks invoice.stockProcessed = true (idempotency guard).
+ *     Marks invoice.stockProcessed = true (idempotency guard) and saves
+ *     invoice.stockLines = [{productId, warehouseCode, qty, comboProductId?}].
  *
  *   EVENT 2 — Void (any status → 'void', stockProcessed=true, stockRestored not set)
- *     Exact reversal of event 1 using type 'return_sale'.
+ *     Exact reversal of event 1 using type 'return_sale', from stockLines when
+ *     present (legacy invoices: re-read lines without expanding combos).
  *     Marks invoice.stockRestored = true (idempotency guard).
  *
  * Warehouse resolution (cascade):
@@ -27,6 +32,8 @@ import { logger } from 'firebase-functions/v2';
  *
  * Idempotency: both events use runTransaction with an inner re-read of the
  * invoice document to prevent double-processing on Firestore trigger retries.
+ * All reads happen before any write (see invoice-stock-core.ts); quantities
+ * are accumulated per `${productId}|${warehouseCode}`.
  *
  * Errors: never re-thrown (would cause infinite Firestore retries).
  * On failure: sets invoice.stockError so the UI can surface it.
@@ -74,180 +81,23 @@ export const onInvoiceStock = onDocumentWritten(
       return;
     }
 
-    const db             = admin.firestore();
-    const invoiceWarehouse = after['warehouseCode'] as string | undefined;
-    const docLabel       = isCreditNote ? 'NC' : 'Factura';
-    const eventLabel     = isNewIssuance ? 'EMISIÓN' : 'ANULACIÓN';
+    const db         = admin.firestore();
+    const docLabel   = isCreditNote ? 'NC' : 'Factura';
+    const eventLabel = isNewIssuance ? 'EMISIÓN' : 'ANULACIÓN';
 
     logger.info(`[onInvoiceStock] ${docLabel}: evento ${eventLabel} detectado.`, { companyId, invoiceId });
 
-    // ── Resolve default warehouse from company config (outside transaction) ────
-    let defaultWarehouseCode: string | undefined;
+    // Almacén por defecto de la empresa (fuera de la transacción).
+    const defaultWarehouseCode = await readDefaultWarehouse(db, companyId);
+
+    // ── Transacción: lecturas primero, escrituras después ──────────────────────
     try {
-      const configSnap = await db.doc(`companies/${companyId}/configuration/general`).get();
-      defaultWarehouseCode = configSnap.data()?.['stock']?.['defaultWarehouseCode'] as string | undefined;
-    } catch {
-      // Config doc may not exist — cascade will fall through to undefined
-    }
-
-    // ── Main transaction ───────────────────────────────────────────────────────
-    try {
-      await db.runTransaction(async tx => {
-        // Re-read invoice inside transaction for idempotency
-        const invoiceRef  = db.doc(`companies/${companyId}/invoices/${invoiceId}`);
-        const invoiceSnap = await tx.get(invoiceRef);
-
-        if (!invoiceSnap.exists) {
-          logger.warn('[onInvoiceStock] Invoice no encontrada en transacción — saliendo.', { invoiceId });
-          return;
-        }
-
-        const invoiceData = invoiceSnap.data() as Record<string, any>;
-
-        // Idempotency guards — checked inside transaction to prevent races
-        if (isNewIssuance && invoiceData['stockProcessed'] === true) {
-          logger.info('[onInvoiceStock] stockProcessed=true, ya procesado — saliendo.', { invoiceId });
-          return;
-        }
-        if (isVoiding && invoiceData['stockRestored'] === true) {
-          logger.info('[onInvoiceStock] stockRestored=true, ya restaurado — saliendo.', { invoiceId });
-          return;
-        }
-
-        const now            = admin.firestore.Timestamp.now();
-        const userId: string = isVoiding
-          ? (after['updatedBy'] ?? after['createdBy'] ?? 'system')
-          : (after['createdBy'] ?? 'system');
-
-        let movementsWritten = 0;
-
-        // ── Process each invoice line ────────────────────────────────────────
-        for (const line of lines) {
-          const productId = line['productId'] as string | undefined;
-          if (!productId) continue;
-
-          // Read product inside transaction for consistent data
-          const productRef  = db.doc(`companies/${companyId}/products/${productId}`);
-          const productSnap = await tx.get(productRef);
-
-          if (!productSnap.exists) {
-            logger.warn('[onInvoiceStock] Producto no encontrado — omitiendo línea.', { productId });
-            continue;
-          }
-
-          const product = productSnap.data() as Record<string, any>;
-
-          // Skip products without stock control
-          if (!product['trackStock'] || product['noStock'] === true || product['type'] === 'service') {
-            continue;
-          }
-
-          // Resolve warehouse for this line (cascade)
-          const warehouseCode =
-            (line['warehouseCode'] as string | undefined) ||
-            invoiceWarehouse ||
-            defaultWarehouseCode;
-
-          if (!warehouseCode) {
-            logger.warn('[onInvoiceStock] Almacén no resuelto — omitiendo línea.', { productId, invoiceId });
-            continue;
-          }
-
-          const qty = Number(line['quantity'] ?? 0);
-          if (qty <= 0) continue;
-
-          // Read current warehouse stock inside transaction
-          const stockRef  = db.doc(`companies/${companyId}/products/${productId}/stocks/${warehouseCode}`);
-          const stockSnap = await tx.get(stockRef);
-          const stockData = stockSnap.data() as Record<string, any> | undefined;
-
-          const currentQty       = Number(stockData?.['qty']       ?? 0);
-          const currentAvailable = Number(stockData?.['available'] ?? 0);
-          const warehouseName    = (stockData?.['warehouseName'] as string | undefined) ?? '';
-
-          // Suma cuando la mercancía vuelve: una factura anulada o una nota de
-          // crédito emitida. Resta cuando sale: una factura emitida o una nota
-          // de crédito anulada.
-          const entra     = isCreditNote ? isNewIssuance : !isNewIssuance;
-          const delta     = entra ? qty : -qty;
-          const newQty    = currentQty       + delta;
-          const newAvail  = currentAvailable + delta;
-
-          // ── Write warehouse stock ──────────────────────────────────────────
-          if (stockSnap.exists) {
-            tx.update(stockRef, {
-              qty:            newQty,
-              available:      newAvail,
-              lastUpdatedAt:  now,
-              lastUpdatedQty: currentQty
-            });
-          } else {
-            // Warehouse stock doc doesn't exist — create it (never below 0)
-            tx.set(stockRef, {
-              warehouseCode,
-              warehouseName,
-              qty:            Math.max(0, delta),
-              available:      Math.max(0, delta),
-              reserved:       0,
-              pendingReceive: 0,
-              stockMin:       0,
-              stockMax:       0,
-              lastUpdatedAt:  now,
-              lastUpdatedQty: 0
-            });
-            if (delta < 0) {
-              logger.warn('[onInvoiceStock] Venta registrada sin stock previo en almacén.', { productId, warehouseCode, invoiceId });
-            }
-          }
-
-          // ── Update product aggregate ───────────────────────────────────────
-          tx.update(productRef, {
-            stockQty:       admin.firestore.FieldValue.increment(delta),
-            stockAvailable: admin.firestore.FieldValue.increment(delta),
-            updatedAt:      now
-          });
-
-          // ── Write StockMovement (immutable audit log) ──────────────────────
-          const movRef = db.collection(`companies/${companyId}/stock-movements`).doc();
-          tx.set(movRef, {
-            type:          entra ? 'return_sale' : 'sale',
-            productId,
-            productSku:    product['sku']  ?? '',
-            productName:   product['name'] ?? '',
-            warehouseCode,
-            warehouseName,
-            qtyBefore:     currentQty,
-            qtyAfter:      newQty,
-            qtyDelta:      delta,
-            sourceDocId:   invoiceId,
-            sourceDocType: 'invoice',
-            userId,
-            createdAt:     now
-          });
-
-          movementsWritten++;
-        }
-
-        // ── Mark invoice as processed ──────────────────────────────────────────
-        if (isNewIssuance) {
-          tx.update(invoiceRef, {
-            stockProcessed:   true,
-            stockProcessedAt: now,
-            updatedAt:        now
-          });
-        } else {
-          tx.update(invoiceRef, {
-            stockRestored:   true,
-            stockRestoredAt: now,
-            updatedAt:       now
-          });
-        }
-
-        logger.info(`[onInvoiceStock] ${eventLabel} completada.`, {
-          companyId, invoiceId, movementsWritten
-        });
+      const result = await processInvoiceStock(
+        db, companyId, invoiceId, isNewIssuance ? 'issue' : 'void', { defaultWarehouseCode },
+      );
+      logger.info(`[onInvoiceStock] ${eventLabel} ${result.status === 'done' ? 'completada' : 'omitida'}.`, {
+        companyId, invoiceId, ...result,
       });
-
     } catch (err) {
       // Never re-throw — Firestore would retry indefinitely on unhandled errors
       logger.error('[onInvoiceStock] Error en transacción de stock.', { companyId, invoiceId, err });
