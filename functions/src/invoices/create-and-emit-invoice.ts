@@ -31,6 +31,7 @@ import {
   normalizeEmissionPointKey,
 } from '../utils/establishments';
 import { priceInvoiceLines, normalizeDiscountPct } from '../utils/invoice-discount';
+import { normalizePriceList, priceListDiscountProblem } from '../utils/invoice-price-list';
 import { invoiceDueDate, normalizeTimeUnit, paymentDeadlineProblem } from '../utils/invoice-due-date';
 
 // ─── Tipos del payload externo ────────────────────────────────────────────────
@@ -47,6 +48,11 @@ export interface ExternalInvoiceLine {
   vatPct: number;
   /** Unidad de medida. Default: 'UNIDAD'. */
   unit?: string;
+  /**
+   * Lista de precios (1-4) de la que sale la línea (Conectate, 2026-12-23).
+   * Con ella se valida el descuento máximo de la lista. Sin ella no se valida.
+   */
+  priceList?: number;
 }
 
 export interface ExternalCustomer {
@@ -149,6 +155,8 @@ async function resolveProductIds(
   db: admin.firestore.Firestore,
   companyId: string,
   skus: string[],
+  /** Si se da, recibe el campo `prices` (listas) de cada artículo, por id. */
+  pricesById?: Record<string, unknown>,
 ): Promise<Record<string, string>> {
   const buscados = Array.from(new Set(
     skus.map(s => `${s ?? ''}`.trim().toUpperCase())
@@ -164,7 +172,10 @@ async function resolveProductIds(
       const snap = await col.where('sku', 'in', tanda).get();
       for (const doc of snap.docs) {
         const sku = `${doc.data()['sku'] ?? ''}`.trim().toUpperCase();
-        if (sku && !mapa[sku]) mapa[sku] = doc.id;
+        if (sku && !mapa[sku]) {
+          mapa[sku] = doc.id;
+          if (pricesById) pricesById[doc.id] = doc.data()['prices'] ?? null;
+        }
       }
     } catch (err) {
       // Que no se pueda mirar el catálogo no puede impedir facturar: se
@@ -252,6 +263,7 @@ export function calculateLineTotals(lines: ExternalInvoiceLine[]) {
     vatPct:      p.vatPct,
     vatAmount:   p.vatAmount,
     unit:        lines[i].unit ?? 'UNIDAD',
+    priceList:   normalizePriceList(lines[i].priceList) ?? undefined,
   }));
   return {
     mappedLines,
@@ -295,6 +307,9 @@ function validatePayload(data: CreateInvoicePayload): void {
     if (!(Number(line.unitPrice) >= 0)) throw new HttpsError('invalid-argument', `lines[${i}].unitPrice debe ser >= 0.`);
     if (normalizeDiscountPct(line.discountPct) === null) {
       throw new HttpsError('invalid-argument', `lines[${i}].discountPct debe estar entre 0 y 100. Recibido: ${line.discountPct}`);
+    }
+    if (normalizePriceList(line.priceList) === null) {
+      throw new HttpsError('invalid-argument', `lines[${i}].priceList debe ser 1, 2, 3 o 4. Recibido: ${line.priceList}`);
     }
     if (![0, 5, 15].includes(Number(line.vatPct))) {
       throw new HttpsError('invalid-argument', `lines[${i}].vatPct debe ser 0, 5 o 15. Recibido: ${line.vatPct}`);
@@ -499,8 +514,23 @@ export const createAndEmitInvoice = onCall(
     // Sin `productId` en la línea, `onInvoiceStock` la salta y la venta no
     // mueve el inventario: quien factura desde fuera manda el código del
     // artículo, no su identificador de Firestore, así que se resuelve aquí.
+    const pricesByProductId: Record<string, unknown> = {};
     const productIdBySku = await resolveProductIds(
-      db, companyId, mappedLines.map(l => l.sku));
+      db, companyId, mappedLines.map(l => l.sku), pricesByProductId);
+
+    // ── 7 ter. Descuento máximo de la lista de precios ────────────────────────
+    // Solo líneas que traen `priceList` (Conectate); se reutilizan las fichas
+    // leídas arriba, sin lecturas extra. Sin artículo encontrado no se valida.
+    const discountProblem = priceListDiscountProblem(mappedLines.map(l => {
+      const productId = productIdBySku[l.sku.toUpperCase()];
+      return {
+        description:   l.description,
+        discountPct:   l.discountPct,
+        priceList:     l.priceList,
+        productPrices: productId ? pricesByProductId[productId] : undefined,
+      };
+    }));
+    if (discountProblem) throw new HttpsError('invalid-argument', discountProblem);
 
     // ── 8. Transacción atómica: contador + creación del documento ────────────
     const counterRef  = db.doc(`companies/${companyId}/counters/invoices`);
@@ -560,6 +590,7 @@ export const createAndEmitInvoice = onCall(
           vatPct:      l.vatPct,
           vatAmount:   l.vatAmount,
           unit:        l.unit,
+          ...(l.priceList ? { priceList: l.priceList } : {}),
         })),
 
         // ── Totales ─────────────────────────────────────────────────────────
