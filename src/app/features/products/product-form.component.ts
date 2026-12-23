@@ -23,7 +23,11 @@ import {
   Family, Manufacturer, BarcodeType, calcMarginPct
 } from './models/product.interface';
 import { TaxRate, Warehouse } from '../settings/models/settings.interfaces';
-import { Timestamp } from '@angular/fire/firestore';
+import { Timestamp, deleteField } from '@angular/fire/firestore';
+import { ProductUnit, UnitsService, unitLabel } from '../stock/units/units.service';
+import { baseCost, flatTiers, parsePriceTiers, pricesPayload } from './models/price-list';
+import { PriceTiersEditor } from './prices/price-tiers-editor';
+import { PriceTiersCardComponent } from './prices/price-tiers-card.component';
 
 type FormTab = 'general' | 'pricing' | 'stock' | 'suppliers' | 'variants';
 
@@ -315,7 +319,8 @@ const BARCODE_TYPES: { value: BarcodeType; label: string }[] = [
     CardModule, ButtonModule, GridModule, BadgeModule, SpinnerModule,
     TableModule, FormModule, TooltipModule, AlertModule,
     NavModule, TabsModule, IconModule,
-    InputGroupComponent, InputGroupTextDirective, CalloutComponent
+    InputGroupComponent, InputGroupTextDirective, CalloutComponent,
+    PriceTiersCardComponent
   ]
 })
 export class ProductFormComponent implements OnInit, OnDestroy {
@@ -323,6 +328,7 @@ export class ProductFormComponent implements OnInit, OnDestroy {
   private familiesSvc       = inject(FamiliesService);
   private manufacturersSvc  = inject(ManufacturersService);
   private settingsSvc       = inject(SettingsService);
+  private unitsSvc          = inject(UnitsService);
   private imageSvc          = inject(ProductImageService);
   private notifications     = inject(NotificationService);
   private authSvc           = inject(AuthService);
@@ -343,6 +349,14 @@ export class ProductFormComponent implements OnInit, OnDestroy {
   manufacturers = signal<Manufacturer[]>([]);
   taxRates      = signal<TaxRate[]>([]);
   warehouses    = signal<Warehouse[]>([]);
+  /** Unidades activas (Inventario › Unidades de compra/venta). */
+  units         = signal<ProductUnit[]>([]);
+  readonly unitLabel = unitLabel;
+
+  /** Un combo (Inventario › Combos): sin stock propio; se oculta el control de stock, como en Conectate. */
+  isCombo       = signal(false);
+  /** Las unidades que tenía al abrir: para borrarlas si se quitan. */
+  private loadedUnits = { sale: '', purchase: '' };
 
   // Stock from product document (shown in General tab — always in sync)
   productStockQty = signal<number>(0);
@@ -366,6 +380,15 @@ export class ProductFormComponent implements OnInit, OnDestroy {
 
   // ─── Price update date ───────────────────────────────────────────────────
   priceUpdatedAt = signal<Date | null>(null);
+
+  /** Las 4 listas de precios (como Conectate). La 1 es el P.V.P. (`salePrice`). */
+  readonly priceEditor = new PriceTiersEditor(flatTiers(0), 0, 0);
+  /** Costo promedio del artículo (lo mantiene el servidor): manda sobre el de la ficha para el %. */
+  averageCost = signal(0);
+  /** Las listas con que se abrió, para saber si cambiaron. */
+  private loadedPrices = '';
+  /** El costo de la ficha que ya conoce el editor de listas. */
+  private editorCost = 0;
 
   // ─── Bidirectional price calculation guard ───────────────────────────────
   private _priceUpdating = false;
@@ -504,6 +527,22 @@ export class ProductFormComponent implements OnInit, OnDestroy {
       this._priceUpdating = false;
     });
 
+    // Listas de precios: el IVA rehace el «con IVA»; el costo rehace los %.
+    this.form.get('taxRateCode')?.valueChanges.pipe(takeUntil(this.destroy$)).subscribe(code => {
+      this.priceEditor.setVat(this.taxRates().find(t => t.code === code)?.rate ?? 0);
+    });
+    this.form.get('costPrice')?.valueChanges.pipe(
+      debounceTime(150), distinctUntilChanged(), takeUntil(this.destroy$)
+    ).subscribe(cp => {
+      // Solo cuando se escribe otro costo: al abrir, los % guardados se respetan.
+      const cost = +cp || 0;
+      if (cost === this.editorCost) return;
+      this.editorCost = cost;
+      this.priceEditor.setCost(baseCost(this.averageCost(), cost));
+    });
+    // Categoría: a un artículo NUEVO le prellena los % de sus listas y el tipo.
+    this.form.get('familyId')?.valueChanges.pipe(takeUntil(this.destroy$)).subscribe(id => this.onFamilyChosen(id));
+
     // When type changes to 'service' → auto-set noStock=true, trackStock=false
     this.form.get('type')?.valueChanges.pipe(takeUntil(this.destroy$)).subscribe(t => {
       if (t === 'service') {
@@ -554,7 +593,11 @@ export class ProductFormComponent implements OnInit, OnDestroy {
       hasVariants:   [false],
       traceable:     [false],
       // ── Accounting ───────────────────────────────────────────────────────
-      purchaseAccountCode: ['']
+      purchaseAccountCode: [''],
+      // ── Units ────────────────────────────────────────────────────────────
+      saleUnitCode:        [''],
+      purchaseUnitCode:    [''],
+      purchaseUnitFactor:  [1, Validators.min(1)]
     });
 
     this.supplierForm = this.fb.group({
@@ -596,10 +639,19 @@ export class ProductFormComponent implements OnInit, OnDestroy {
         const def = list.find(t => t.isDefault);
         if (def) this.form.patchValue({ taxRateCode: def.code }, { emitEvent: false });
       }
+      this.priceEditor.setVat(list.find(t => t.code === this.form.get('taxRateCode')?.value)?.rate ?? 0);
     });
     this.settingsSvc.getWarehouses().pipe(take(1), catchError(() => of([]))).subscribe(list => {
       this.warehouses.set(list);
     });
+    this.unitsSvc.load(true).then(list => this.units.set(list)).catch(() => this.units.set([]));
+  }
+
+  /** Las opciones de unidad: el catálogo activo más la que ya tenía (aunque esté inactiva). */
+  unitOptions(current: string | null | undefined): { code: string; label: string }[] {
+    const list = this.units().map(u => ({ code: u.code, label: unitLabel(u) }));
+    if (current && !list.some(u => u.code === current)) list.push({ code: current, label: current });
+    return list;
   }
 
   private loadProduct(id: string): void {
@@ -664,6 +716,14 @@ export class ProductFormComponent implements OnInit, OnDestroy {
 
   private patchForm(p: Product): void {
     this.productStockQty.set(p.stockQty ?? 0);
+    this.isCombo.set(p.isCombo === true);
+    this.loadedUnits = { sale: p.saleUnitCode ?? '', purchase: p.purchaseUnitCode ?? '' };
+    if (p.saleUnitCode && !this.units().some(u => u.code === p.saleUnitCode)) {
+      this.units.update(l => [...l, { id: p.saleUnitCode!, code: p.saleUnitCode!, name: p.saleUnitName ?? '', isActive: false }]);
+    }
+    if (p.purchaseUnitCode && !this.units().some(u => u.code === p.purchaseUnitCode)) {
+      this.units.update(l => [...l, { id: p.purchaseUnitCode!, code: p.purchaseUnitCode!, name: p.purchaseUnitName ?? '', isActive: false }]);
+    }
     // Populate imageUrls: prefer imageUrls array; fallback to single imageUrl in slot 0
     const urls: (string | null)[] = [null, null, null, null];
     if (p.imageUrls?.length) {
@@ -678,6 +738,10 @@ export class ProductFormComponent implements OnInit, OnDestroy {
     const taxPct     = this.taxRates().find(t => t.code === p.taxRateCode)?.rate ?? 0;
     const pvpIva     = Math.round(p.salePrice * (1 + taxPct / 100) * 100) / 100;
     const marginVal  = calcMarginPct(p.salePrice, p.costPrice);
+    this.averageCost.set(p.averageCost ?? 0);
+    this.editorCost = p.costPrice ?? 0;
+    this.priceEditor.reset(parsePriceTiers(p.prices, p.salePrice ?? 0), taxPct, baseCost(p.averageCost ?? 0, p.costPrice ?? 0));
+    this.loadedPrices = JSON.stringify(pricesPayload(this.priceEditor.tiersToSave()));
     this.form.patchValue({
       sku:            p.sku,
       name:           p.name,
@@ -705,6 +769,9 @@ export class ProductFormComponent implements OnInit, OnDestroy {
       hasVariants:    p.hasVariants,
       traceable:      p.traceable,
       purchaseAccountCode: p.purchaseAccountCode ?? '',
+      saleUnitCode:        p.saleUnitCode ?? '',
+      purchaseUnitCode:    p.purchaseUnitCode ?? '',
+      purchaseUnitFactor:  (p.purchaseUnitFactor ?? 1) >= 1 ? (p.purchaseUnitFactor ?? 1) : 1,
       // UI-only computed fields
       salePriceWithTax: pvpIva,
       marginInput:      marginVal
@@ -746,10 +813,23 @@ export class ProductFormComponent implements OnInit, OnDestroy {
 
       // Track price change timestamp
       const currentProduct = this.productId() ? await this.svc.getProduct(this.productId()!) : null;
-      const priceChanged = !currentProduct || currentProduct.salePrice !== v.salePrice || currentProduct.costPrice !== v.costPrice;
+      // Las 4 listas: `prices` + `salePrice` (= lista 1), como Conectate.
+      const prices = pricesPayload(this.priceEditor.tiersToSave());
+      const priceChanged = !currentProduct || currentProduct.salePrice !== prices.salePrice
+        || currentProduct.costPrice !== v.costPrice || JSON.stringify(prices) !== this.loadedPrices;
+
+      // Unidades: nombre desnormalizado y factor ≥ 1 (como Conectate).
+      const saleUnit     = this.units().find(u => u.code === v.saleUnitCode);
+      const purchaseUnit = this.units().find(u => u.code === v.purchaseUnitCode);
+      const factor       = Math.max(1, +(v.purchaseUnitFactor ?? 1) || 1);
 
       const payload: any = {
         ...vClean,
+        saleUnitName:       v.saleUnitCode ? (saleUnit?.name ?? '') : '',
+        purchaseUnitName:   v.purchaseUnitCode ? (purchaseUnit?.name ?? '') : '',
+        purchaseUnitFactor: v.purchaseUnitCode ? factor : '',
+        // Un combo no lleva stock propio (lo exige la regla productComboOk).
+        ...(this.isCombo() ? { trackStock: false, noStock: true } : {}),
         sku:              v.sku.trim().toUpperCase(),
         name:             v.name.trim(),
         familyCode:        family?.code         ?? null,
@@ -760,6 +840,7 @@ export class ProductFormComponent implements OnInit, OnDestroy {
         manufacturerName: manufacturer?.name  ?? null,
         taxRateName:      taxRate?.name       ?? null,
         taxRate:          taxRate?.rate       ?? null,
+        ...prices,
         ...(priceChanged ? { priceUpdatedAt: Timestamp.now() } : {})
       };
 
@@ -767,6 +848,16 @@ export class ProductFormComponent implements OnInit, OnDestroy {
       Object.keys(payload).forEach(k => {
         if (payload[k] === '') delete payload[k];
       });
+
+      // Quitar una unidad que tenía: «Strip empty strings» solo no la borra.
+      if (this.productId()) {
+        if (this.loadedUnits.sale && !v.saleUnitCode) {
+          payload.saleUnitCode = deleteField(); payload.saleUnitName = deleteField();
+        }
+        if (this.loadedUnits.purchase && !v.purchaseUnitCode) {
+          payload.purchaseUnitCode = deleteField(); payload.purchaseUnitName = deleteField(); payload.purchaseUnitFactor = deleteField();
+        }
+      }
 
       const id = this.productId();
       if (id) {
@@ -789,6 +880,31 @@ export class ProductFormComponent implements OnInit, OnDestroy {
   }
 
   cancel(): void { this.router.navigate(['/products']); }
+
+  // ─── Listas de precios ───────────────────────────────────────────────────
+
+  /** Cambió una lista: la 1 es el `salePrice` del formulario. */
+  onTiersChanged(): void {
+    this.form.patchValue({ salePrice: this.priceEditor.basePrice });
+  }
+
+  /**
+   * Eligió categoría. Solo al crear (como Conectate): en uno que existe,
+   * cambiar de categoría no le toca los precios ni el tipo.
+   */
+  private onFamilyChosen(id: string): void {
+    if (this.isEditing() || !id) return;
+    const f = this.families().find(x => x.id === id);
+    if (!f) return;
+    const margins = Array.isArray(f.marginPcts) ? f.marginPcts.slice(0, 4).map(m => +m || 0) : [];
+    if (margins.length) {
+      this.priceEditor.applyMargins(margins);
+      this.onTiersChanged();
+    }
+    if (f.productType === 'service' || f.productType === 'product') {
+      this.form.patchValue({ type: f.productType });
+    }
+  }
 
   // ─── Stock adjustment (inline per-warehouse) ────────────────────────────
 

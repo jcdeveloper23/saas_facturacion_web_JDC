@@ -32,6 +32,7 @@ import { ecuadorTaxIdValidator, taxIdMaxLength } from '../../core/validators/ecu
 import { SupplierPurchasesTabComponent } from './supplier-purchases-tab.component';
 import { CostCentersService } from '../accounting/services/cost-centers.service';
 import { CostCenter } from '../accounting/models/cost-center.interface';
+import { PRICE_LIST_NUMBERS, normalizePriceList, priceListLabel } from '../products/models/price-list';
 
 type FormTab = 'general' | 'addresses' | 'banks' | 'purchases';
 
@@ -302,6 +303,9 @@ export class PersonFormComponent implements OnInit {
     return this.formConfigSvc.isRequired(this.formConfig(), key, 'personas');
   }
 
+  readonly priceListNumbers = PRICE_LIST_NUMBERS;
+  readonly priceListLabel = priceListLabel;
+
   fieldLabel(key: string): string {
     return this.formConfigSvc.getLabel(this.formConfig(), key, 'personas');
   }
@@ -324,6 +328,8 @@ export class PersonFormComponent implements OnInit {
       phone2:        [''],
       web:           [''],
       notes:         [''],
+      // Lista de precios del cliente (1-4): `personas/{id}.priceList`, en la raíz.
+      priceList:     [1],
       // ── Customer role data ───────────────────────────────────────────────
       customerData: this.fb.group({
         currency:            ['USD',  Validators.required],
@@ -445,7 +451,8 @@ export class PersonFormComponent implements OnInit {
       phone2:        p.phone2         ?? '',
       web:           p.web            ?? '',
       isActive:      p.isActive,
-      notes:         p.notes          ?? ''
+      notes:         p.notes          ?? '',
+      priceList:     normalizePriceList(p.priceList)
     });
 
     // Role-specific data (patchValue handles extra/missing keys gracefully)
@@ -503,7 +510,9 @@ export class PersonFormComponent implements OnInit {
         ...(v.phone1?.trim()        && { phone1:        v.phone1.trim() }),
         ...(v.phone2?.trim()        && { phone2:        v.phone2.trim() }),
         ...(v.web?.trim()           && { web:           v.web.trim() }),
-        ...(v.notes?.trim()         && { notes:         v.notes.trim() })
+        ...(v.notes?.trim()         && { notes:         v.notes.trim() }),
+        // Solo los clientes llevan lista de precios.
+        ...(roles.includes('customer') ? { priceList: normalizePriceList(v.priceList) } : {})
       };
 
       const id = this.personId();

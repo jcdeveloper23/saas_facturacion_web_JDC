@@ -20,7 +20,7 @@ import { Person } from '../../../personas/models/person.interface';
 export class PosCustomerSearchComponent implements OnInit, OnChanges, OnDestroy {
   @Input() visible = false;
   @Input() currentCustomerName = '';
-  @Output() selected = new EventEmitter<{ id: string; name: string; taxId: string; taxIdType: string }>();
+  @Output() selected = new EventEmitter<{ id: string; name: string; taxId: string; taxIdType: string; priceList?: number }>();
   @Output() cancelled = new EventEmitter<void>();
 
   private destroy$        = new Subject<void>();
@@ -80,7 +80,8 @@ export class PosCustomerSearchComponent implements OnInit, OnChanges, OnDestroy 
       id:        p.id,
       name:      p.name,
       taxId:     p.taxId,
-      taxIdType: p.taxIdType
+      taxIdType: p.taxIdType,
+      priceList: p.priceList
     });
   }
 
@@ -91,7 +92,8 @@ export class PosCustomerSearchComponent implements OnInit, OnChanges, OnDestroy 
       id:        def.id,
       name:      def.name,
       taxId:     def.taxId,
-      taxIdType: def.taxIdType
+      taxIdType: def.taxIdType,
+      priceList: def.priceList
     });
   }
 

@@ -40,6 +40,10 @@ import {
 } from '../../core/services/emission-point-access.service';
 import { CostCentersService } from '../accounting/services/cost-centers.service';
 import { CostCenter } from '../accounting/models/cost-center.interface';
+import { PRICE_LIST_NUMBERS, PriceTier, normalizePriceList, priceListLabel, tierPrice } from '../products/models/price-list';
+import {
+  discountOverMaxMessage, lineDiscountOverMax, lineTier, pctText, productPrice, productTiers, repriceLineGroups
+} from './invoice-price-list';
 
 @Component({
   selector: 'app-invoice-form',
@@ -302,6 +306,11 @@ export class InvoiceFormComponent implements OnInit, OnDestroy {
   customers     = signal<Person[]>([]);
   agents        = signal<Person[]>([]);
   products      = signal<Product[]>([]);
+  /** La lista de precios del cliente (1-4): de ella sale el precio de cada artículo. Sin cliente, la 1. */
+  customerPriceList = signal(1);
+  readonly priceListNumbers = PRICE_LIST_NUMBERS;
+  readonly priceListLabel = priceListLabel;
+  readonly pctText = pctText;
   paymentTerms  = signal<PaymentTerm[]>([]);
   warehouses    = signal<Warehouse[]>([]);
   seriesList    = signal<DocumentSeries[]>([]);
@@ -718,6 +727,8 @@ export class InvoiceFormComponent implements OnInit, OnDestroy {
     // so the chip shows correctly and validation passes when re-emitting a draft
     this.customerSearch.set(inv.customerName);
     const existingCustomer = this.customers().find(c => c.id === inv.customerId);
+    // Las líneas guardan su lista; la del cliente vale para lo que se agregue.
+    this.customerPriceList.set(normalizePriceList(existingCustomer?.priceList));
     if (existingCustomer) {
       this.selectedCustomer.set(existingCustomer);
     } else {
@@ -771,6 +782,7 @@ export class InvoiceFormComponent implements OnInit, OnDestroy {
   selectCustomer(c: Person, focusNext = true): void {
     this.selectedCustomer.set(c);
     this.customerSearch.set(c.name);
+    this.applyCustomerPriceList(normalizePriceList(c.priceList));
     this.showCustomerDrop.set(false);
     this.customerHighlightIdx.set(0);
     // Precarga el centro de costo por defecto del cliente, editable por el usuario.
@@ -797,6 +809,7 @@ export class InvoiceFormComponent implements OnInit, OnDestroy {
   }
 
   clearCustomer(): void {
+    this.applyCustomerPriceList(1);
     this.selectedCustomer.set(null);
     this.customerSearch.set('');
     this.showCustomerDrop.set(false);
@@ -967,7 +980,9 @@ export class InvoiceFormComponent implements OnInit, OnDestroy {
       warehouseCode:[line?.warehouseCode ?? ''],
       unit:         [line?.unit ?? ''],
       notes:        [line?.notes ?? ''],
-      averageCost:  [line?.averageCost ?? 0]
+      averageCost:  [line?.averageCost ?? 0],
+      // Lista de precios con que se puso el precio (1-4); 0 = no salió del catálogo.
+      priceList:    [line?.priceList ?? 0]
     });
 
     // Forward calc: qty / price / discount / vat → total
@@ -1021,7 +1036,8 @@ export class InvoiceFormComponent implements OnInit, OnDestroy {
       productId:   p.id,
       productSku:  p.sku ?? '',
       description: p.name,
-      unitPrice:   p.salePrice ?? 0,
+      unitPrice:   productPrice(p, this.customerPriceList()),
+      priceList:   this.customerPriceList(),
       vatPct:      p.taxRate ?? 15,
       averageCost: p.averageCost || p.costPrice || 0
     });
@@ -1083,6 +1099,10 @@ export class InvoiceFormComponent implements OnInit, OnDestroy {
       this.seriesList(), this.form.get('seriesCode')?.value, this.access, this.isNew());
     if (seriesProblem) { this.notifications.error(seriesProblem); return; }
 
+    // Descuento máximo de la lista de cada línea (como Conectate).
+    const overMax = this.discountOverMaxProblem();
+    if (overMax) { this.notifications.error(overMax); return; }
+
     this.saving.set(true);
     try {
       const fv = this.form.value;
@@ -1097,7 +1117,8 @@ export class InvoiceFormComponent implements OnInit, OnDestroy {
           ? Math.max(1, Math.round(val.quantity ?? 1))
           : Math.max(0.001, val.quantity ?? 0.001);
         const { subtotal, vatAmount, total } = calcLine({ ...val, quantity });
-        return { ...val, quantity, subtotal, vatAmount, total };
+        const { priceList, ...rest } = val;
+        return { ...rest, quantity, subtotal, vatAmount, total, ...(priceList ? { priceList } : {}) } as InvoiceLine;
       });
       const totals = calcInvoiceTotals(lines, fv.globalDiscountPct ?? 0);
 
@@ -1259,7 +1280,8 @@ export class InvoiceFormComponent implements OnInit, OnDestroy {
       productId:   p.id,
       productSku:  p.sku ?? '',
       description: p.name,
-      unitPrice:   p.salePrice ?? 0,
+      unitPrice:   productPrice(p, this.customerPriceList()),
+      priceList:   this.customerPriceList(),
       vatPct:      p.taxRate ?? 15,
       averageCost: p.averageCost || p.costPrice || 0
     });
@@ -1411,6 +1433,53 @@ export class InvoiceFormComponent implements OnInit, OnDestroy {
       const productId = c.get('productId')?.value as string | undefined;
       if (productId) void this.loadLineStock(productId, idx);
     });
+  }
+
+  // ─── Listas de precios ─────────────────────────────────────────────────────
+
+  /** Las 4 listas del artículo de una línea (vacío si no salió del catálogo). */
+  lineTiers(idx: number): PriceTier[] {
+    const id = this.linesArray.at(idx)?.get('productId')?.value;
+    return id ? productTiers(this.products().find(p => p.id === id)) : [];
+  }
+
+  /** La lista de la línea, o null. */
+  lineTierAt(idx: number): PriceTier | null {
+    return lineTier(this.lineTiers(idx), +(this.linesArray.at(idx)?.get('priceList')?.value ?? 0) || 0);
+  }
+
+  linePrice(idx: number, list: number): number { return tierPrice(this.lineTiers(idx), list); }
+
+  lineOverMax(idx: number): boolean {
+    const g = this.linesArray.at(idx);
+    return lineDiscountOverMax(this.lineTiers(idx), +(g?.get('priceList')?.value ?? 0) || 0, g?.get('discountPct')?.value);
+  }
+
+  /** Pasa la línea a otra lista: cambia su precio. */
+  switchLinePriceList(idx: number, list: number): void {
+    const tiers = this.lineTiers(idx);
+    if (!tiers.length) return;
+    const n = normalizePriceList(list);
+    this.linesArray.at(idx).patchValue({ priceList: n, unitPrice: tierPrice(tiers, n) });
+  }
+
+  /** Cambió la lista del cliente: pasan a ella las líneas que estaban en la anterior con su precio sin tocar. */
+  private applyCustomerPriceList(to: number): void {
+    const from = this.customerPriceList();
+    this.customerPriceList.set(to);
+    if (from === to || !this.linesArray) return;
+    const groups = this.linesArray.controls as FormGroup[];
+    const n = repriceLineGroups(groups, id => productTiers(this.products().find(p => p.id === id)), from, to);
+    if (n > 0) this.refreshTotals();
+  }
+
+  private discountOverMaxProblem(): string | null {
+    for (let i = 0; i < this.linesArray.length; i++) {
+      if (!this.lineOverMax(i)) continue;
+      const t = this.lineTierAt(i)!;
+      return discountOverMaxMessage(String(this.linesArray.at(i).get('description')?.value ?? ''), t);
+    }
+    return null;
   }
 
   lineCtrl(idx: number, field: string): AbstractControl {

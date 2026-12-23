@@ -145,6 +145,67 @@ export const MODULES_SEED: ModuleSeed[] = [
     url: '/stock/movements', icon: '', isTitle: false, parent_id: 'stock', showInMenu: true,
     dependencies: ['stock'], order: 212, state: true,
   },
+  // Inventario de Conectate (2026-12-23): mismas opciones, mismos datos.
+  {
+    code: 'stock_issue', name: 'Bajar stock',
+    description: 'Egresos de inventario (EGR-): consumo interno, rotura, caducidad, muestras.',
+    url: '/stock/issues', icon: '', isTitle: false, parent_id: 'stock', showInMenu: true,
+    dependencies: ['stock'], order: 213, state: true,
+  },
+  {
+    code: 'stock_receipt', name: 'Ingreso de inventario',
+    description: 'Ingresos de inventario (ING-) con costo: carga inicial, donación, sobrante.',
+    url: '/stock/receipts', icon: '', isTitle: false, parent_id: 'stock', showInMenu: true,
+    dependencies: ['stock'], order: 214, state: true,
+  },
+  {
+    code: 'stock_physical_count', name: 'Toma física',
+    description: 'Toma física de inventario (TF-): fija lo contado y registra las diferencias.',
+    url: '/stock/physical-counts', icon: '', isTitle: false, parent_id: 'stock', showInMenu: true,
+    dependencies: ['stock'], order: 215, state: true,
+  },
+  {
+    code: 'stock_price_change', name: 'Cambio masivo de precios',
+    description: 'Sube, baja o fija el margen del precio de venta de varios artículos a la vez.',
+    url: '/stock/price-change', icon: '', isTitle: false, parent_id: 'stock', showInMenu: true,
+    dependencies: ['stock', 'products'], order: 216, state: true,
+  },
+  {
+    code: 'product_categories', name: 'Categoría de productos',
+    description: 'Categorías y subcategorías del catálogo (familias).',
+    url: '/stock/categories', icon: '', isTitle: false, parent_id: 'stock', showInMenu: true,
+    dependencies: ['stock', 'products'], order: 217, state: true,
+  },
+  {
+    code: 'product_combos', name: 'Combos',
+    description: 'Artículos que se venden juntos y descuentan el stock de sus componentes.',
+    url: '/stock/combos', icon: '', isTitle: false, parent_id: 'stock', showInMenu: true,
+    dependencies: ['stock', 'products'], order: 218, state: true,
+  },
+  {
+    code: 'waybills', name: 'Guía de remisión',
+    description: 'Guías de remisión electrónicas (codDoc 06) para el traslado de mercadería.',
+    url: '/stock/waybills', icon: '', isTitle: false, parent_id: 'stock', showInMenu: true,
+    dependencies: ['stock'], order: 219, state: true,
+  },
+  {
+    code: 'stock_products', name: 'Productos',
+    description: 'Acceso directo al catálogo de artículos.',
+    url: '/products', icon: '', isTitle: false, parent_id: 'stock', showInMenu: true,
+    dependencies: ['stock', 'products'], order: 220, state: true,
+  },
+  {
+    code: 'product_units', name: 'Unidades de compra/venta',
+    description: 'Catálogo de unidades (UND, CAJA, KG…) y factor de conversión en la ficha del artículo.',
+    url: '/stock/units', icon: '', isTitle: false, parent_id: 'stock', showInMenu: true,
+    dependencies: ['stock', 'products'], order: 2201, state: true,
+  },
+  {
+    code: 'stock_cost_recalc', name: 'Recálculo de costos',
+    description: 'Reconstruye el costo promedio ponderado desde el kardex.',
+    url: '/stock/cost-recalculation', icon: '', isTitle: false, parent_id: 'stock', showInMenu: true,
+    dependencies: ['stock'], order: 2202, state: true,
+  },
   {
     code: 'purchases', name: 'Compras',
     description: 'Registro y gestión de órdenes de compra con homologación desde XML del SRI.',

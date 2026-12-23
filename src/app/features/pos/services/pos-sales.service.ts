@@ -193,6 +193,7 @@ export class PosSalesService {
           total:       item.lineTotal,
           sriTaxCode:  item.vatCode,
           averageCost: item.averageCost,
+          ...(item.priceList ? { priceList: item.priceList } : {}),
         }));
 
         // Mismo patrón que invoice-form: si SRI no está habilitado → marcar not_required

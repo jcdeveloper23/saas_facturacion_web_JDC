@@ -103,7 +103,19 @@ export const navItems: INavData[] = [
     attributes: { module: 'stock', permission: 'stock.view' },
     children: [
       { name: 'Stock por Producto', url: '/stock', icon: 'nav-icon-bullet' },
-      { name: 'Movimientos', url: '/stock/movements', icon: 'nav-icon-bullet' }
+      { name: 'Movimientos', url: '/stock/movements', icon: 'nav-icon-bullet' },
+      // Mismas opciones que Inventario de Conectate (2026-12-23).
+      { name: 'Bajar stock', url: '/stock/issues', icon: 'nav-icon-bullet' },
+      { name: 'Ingreso de inventario', url: '/stock/receipts', icon: 'nav-icon-bullet' },
+      { name: 'Toma física', url: '/stock/physical-counts', icon: 'nav-icon-bullet' },
+      { name: 'Cambio masivo de precios', url: '/stock/price-change', icon: 'nav-icon-bullet', attributes: { permission: 'products.view' } },
+      { name: 'Categoría de productos', url: '/stock/categories', icon: 'nav-icon-bullet', attributes: { permission: 'products.view' } },
+      { name: 'Combos', url: '/stock/combos', icon: 'nav-icon-bullet', attributes: { permission: 'products.view' } },
+      { name: 'Guía de remisión', url: '/stock/waybills', icon: 'nav-icon-bullet' },
+      { name: 'Traspasos', url: '/stock/transfers', icon: 'nav-icon-bullet' },
+      { name: 'Productos', url: '/products', icon: 'nav-icon-bullet', attributes: { permission: 'products.view' } },
+      { name: 'Unidades de compra/venta', url: '/stock/units', icon: 'nav-icon-bullet', attributes: { permission: 'products.view' } },
+      { name: 'Recálculo de costos', url: '/stock/cost-recalculation', icon: 'nav-icon-bullet' }
     ]
   },
   {

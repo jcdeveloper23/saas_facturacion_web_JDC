@@ -33,6 +33,7 @@
       <svg cIcon name="cilDollar" class="me-1"></svg> Precios
     </a>
   </c-nav-item>
+  @if (!isCombo()) {
   <c-nav-item>
     <a cNavLink [active]="activeTab() === 'stock'" (click)="activeTab.set('stock')" role="button">
       <svg cIcon name="cilStorage" class="me-1"></svg> Stock
@@ -41,6 +42,7 @@
       }
     </a>
   </c-nav-item>
+  }
   <c-nav-item>
     <a cNavLink [active]="activeTab() === 'suppliers'" (click)="activeTab.set('suppliers')" role="button">
       <svg cIcon name="cilTruck" class="me-1"></svg> Proveedores
@@ -214,7 +216,66 @@
                 </c-card>
               </c-col>
 
+              <!-- ── Sub-card: Unidades (Inventario › Unidades de compra/venta) ── -->
+              <c-col [sm]="12">
+                <c-card class="border shadow-none">
+                  <c-card-header class="py-2 px-3">
+                    <span class="small fw-semibold text-muted text-uppercase">
+                      <svg cIcon name="cilLayers" class="me-1"></svg> Unidades
+                    </span>
+                  </c-card-header>
+                  <c-card-body class="p-3">
+                    <c-row class="g-3">
+                      <c-col md="4">
+                        <label cLabel>Unidad de venta</label>
+                        <select cSelect formControlName="saleUnitCode">
+                          <option value="">Sin unidad</option>
+                          @for (u of unitOptions(form.get('saleUnitCode')?.value); track u.code) {
+                            <option [value]="u.code">{{ u.label }}</option>
+                          }
+                        </select>
+                      </c-col>
+                      @if (form.get('type')?.value !== 'service') {
+                        <c-col md="4">
+                          <label cLabel>Unidad de compra</label>
+                          <select cSelect formControlName="purchaseUnitCode">
+                            <option value="">Sin unidad</option>
+                            @for (u of unitOptions(form.get('purchaseUnitCode')?.value); track u.code) {
+                              <option [value]="u.code">{{ u.label }}</option>
+                            }
+                          </select>
+                        </c-col>
+                        <c-col md="2">
+                          <label cLabel>Factor</label>
+                          <input cFormControl type="number" min="1" step="any" formControlName="purchaseUnitFactor"
+                                 [readonly]="!form.get('purchaseUnitCode')?.value">
+                        </c-col>
+                      }
+                    </c-row>
+                    <div class="form-text">
+                      @if (!units().length) {
+                        No hay unidades activas: créelas en <strong>Inventario › Unidades de compra/venta</strong>.
+                      } @else if (form.get('purchaseUnitCode')?.value) {
+                        1 {{ form.get('purchaseUnitCode')?.value }} = {{ form.get('purchaseUnitFactor')?.value || '?' }} {{ form.get('saleUnitCode')?.value || 'unidades de venta' }}.
+                      } @else {
+                        Opcional.
+                      }
+                    </div>
+                  </c-card-body>
+                </c-card>
+              </c-col>
+
+              @if (isCombo()) {
+                <c-col [sm]="12">
+                  <c-callout color="info" class="my-0 small">
+                    Este artículo es un <strong>combo</strong>: no lleva stock propio; al venderse descuenta el de sus componentes.
+                    Sus componentes se editan en <a routerLink="/stock/combos">Inventario › Combos</a>.
+                  </c-callout>
+                </c-col>
+              }
+
               <!-- ── Sub-card: Stock ────────────────────────────────────── -->
+              @if (!isCombo()) {
               <c-col [sm]="12">
                 <c-card class="border shadow-none">
                   <c-card-header class="py-2 px-3 d-flex align-items-center justify-content-between">
@@ -283,6 +344,7 @@
                   </c-card-body>
                 </c-card>
               </c-col>
+              }
 
               <!-- ── Sub-card: Notas ─────────────────────────────────────── -->
               <c-col [sm]="12">
@@ -556,75 +618,9 @@
                 </span>
               </c-card-header>
               <c-card-body class="p-3">
-                <c-row class="g-3">
-
-                  <!-- PVP sin IVA -->
-                  <c-col [md]="3">
-                    <label cLabel class="small fw-semibold">
-                      P.V.P. sin IVA <span class="text-danger">*</span>
-                    </label>
-                    <c-input-group>
-                      <span cInputGroupText>$</span>
-                      <input cFormControl type="number" min="0" step="0.01"
-                             formControlName="salePrice" placeholder="0.00"
-                             [class.is-invalid]="hasError(form, 'salePrice')">
-                    </c-input-group>
-                    <div class="form-text small text-muted">Precio base sin impuesto</div>
-                    <div class="invalid-feedback">Requerido</div>
-                  </c-col>
-
-                  <!-- IVA % — solo lectura, viene del impuesto en General -->
-                  <c-col [md]="2"> 
-                    <label cLabel class="small fw-semibold">IVA %</label>
-                    <c-input-group>
-                      <input cFormControl type="text" readonly
-                             [value]="selectedTaxRatePct() + '%'"
-                             class=" text-center fw-semibold">
-                      <span cInputGroupText>
-                        <svg cIcon name="cilInfo" class="text-muted" size="sm"></svg>
-                      </span> 
-                    </c-input-group>
-                    <div class="form-text small text-muted">Configurado en General</div>
-                  </c-col>
-
-                  <!-- PVP con IVA — editable, bidireccional -->
-                  <c-col [md]="3">
-                    <label cLabel class="small fw-semibold">
-                      P.V.P. con IVA
-                      <span class="badge bg-primary-subtle text-primary ms-1" style="font-size:0.65rem">
-                        ← editable
-                      </span>
-                    </label>
-                    <c-input-group>
-                      <span cInputGroupText>$</span>
-                      <input cFormControl type="number" min="0" step="0.01"
-                             formControlName="salePriceWithTax" placeholder="0.00"
-                             class="fw-semibold">
-                    </c-input-group>
-                    <div class="form-text small text-muted">Precio al público (con IVA incluido)</div>
-                  </c-col>
-
-                  <!-- Margen % — editable, bidireccional -->
-                  <c-col [md]="2">
-                    <label cLabel class="small fw-semibold">
-                      Margen %
-                      <span class="badge bg-primary-subtle text-primary ms-1" style="font-size:0.65rem">
-                        ← editable
-                      </span>
-                    </label>
-                    <c-input-group>
-                      <input cFormControl type="number" step="0.1"
-                             formControlName="marginInput" placeholder="0.0"
-                             [class.text-success]="(form.get('marginInput')?.value ?? 0) > 0"
-                             [class.text-danger]="(form.get('marginInput')?.value ?? 0) < 0"
-                             class="text-center fw-bold">
-                      <span cInputGroupText>%</span>
-                    </c-input-group>
-                    <div class="form-text small text-muted">(PVP − Costo) ÷ PVP</div>
-                  </c-col>
-
+                <c-row class="g-3 mb-3">
                   <!-- Precio de Coste -->
-                  <c-col [md]="2">
+                  <c-col [md]="3">
                     <label cLabel class="small fw-semibold">Precio de Coste</label>
                     <c-input-group>
                       <span cInputGroupText>$</span>
@@ -633,8 +629,28 @@
                     </c-input-group>
                     <div class="form-text small text-muted">Último costo de compra</div>
                   </c-col>
-
+                  <!-- Costo promedio — lo mantiene el servidor -->
+                  <c-col [md]="3">
+                    <label cLabel class="small fw-semibold">Costo promedio</label>
+                    <input cFormControl type="text" readonly class="text-muted"
+                           [value]="averageCost() > 0 ? '$ ' + (averageCost() | number:'1.2-4') : '—'">
+                    <div class="form-text small text-muted">Manda sobre el de la ficha para el %</div>
+                  </c-col>
+                  <!-- IVA % — solo lectura, viene del impuesto en General -->
+                  <c-col [md]="2">
+                    <label cLabel class="small fw-semibold">IVA %</label>
+                    <input cFormControl type="text" readonly [value]="selectedTaxRatePct() + '%'" class="text-center fw-semibold">
+                    <div class="form-text small text-muted">Configurado en General</div>
+                  </c-col>
                 </c-row>
+
+                <!-- Las 4 listas de precios (la 1 es el P.V.P.) -->
+                <app-price-tiers-card [editor]="priceEditor"
+                                      [averageCost]="averageCost()" (changed)="onTiersChanged()">
+                </app-price-tiers-card>
+                @if (hasError(form, 'salePrice')) {
+                  <div class="small text-danger">El precio de la lista 1 es obligatorio.</div>
+                }
 
                 <!-- Resumen visual de precios -->
                 <div class="mt-4 p-3 rounded" style="background: var(--cui-secondary-bg)">
@@ -657,7 +673,7 @@
                     </div>
                     <!-- PVP sin IVA -->
                     <div class="col">
-                      <div class="small text-muted mb-1">P.V.P. sin IVA</div>
+                      <div class="small text-muted mb-1">P.V.P. sin IVA (lista 1)</div>
                       <div class="fw-bold fs-5">
                         $ {{ (form.get('salePrice')?.value || 0) | number:'1.2-2' }}
                       </div>
@@ -681,7 +697,7 @@
                   <div class="text-center mt-2">
                     <span class="small text-muted">
                       <svg cIcon name="cilInfo" size="sm" class="me-1"></svg>
-                      Edite cualquier campo: los demás se recalculan automáticamente.
+                      Resumen de la lista 1. Margen sobre el precio: (P.V.P. − Costo) ÷ P.V.P.
                     </span>
                   </div>
                 </div>

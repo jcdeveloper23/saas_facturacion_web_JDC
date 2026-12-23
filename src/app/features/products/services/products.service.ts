@@ -12,6 +12,7 @@ import { TenantService }    from '../../../core/services/tenant.service';
 import {
   Product, ProductStock, ProductSupplier, ProductVariant, StockMovement, StockMovementType
 } from '../models/product.interface';
+import { flatTiers, pricesPayload } from '../models/price-list';
 
 export type ProductCreateInput = Omit<Product,
   'id' | 'createdAt' | 'updatedAt' | 'averageCost' |
@@ -83,6 +84,8 @@ export class ProductsService {
     const payload = {
       ...this.clean(data),
       sku:            data.sku.trim().toUpperCase(),
+      // Las 4 listas (como Conectate): sin `prices`, las cuatro = salePrice.
+      ...pricesPayload(data.prices?.length ? data.prices : flatTiers(+(data.salePrice ?? 0) || 0)),
       averageCost:    data.costPrice ?? 0,
       stockQty:       0,
       stockReserved:  0,
@@ -97,7 +100,9 @@ export class ProductsService {
   }
 
   async updateProduct(id: string, data: ProductUpdateInput): Promise<void> {
-    return this.fs.updateDocument<Product>('products', id, this.clean(data) as any);
+    // Con `prices`, `salePrice` es siempre la lista 1.
+    const d: any = (data as any)?.prices?.length ? { ...data, ...pricesPayload((data as any).prices) } : data;
+    return this.fs.updateDocument<Product>('products', id, this.clean(d) as any);
   }
 
   async toggleActive(id: string, isActive: boolean): Promise<void> {

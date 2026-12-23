@@ -7,6 +7,9 @@ import { Product } from '../../products/models/product.interface';
 import { Person } from '../../personas/models/person.interface';
 import { PersonasService } from '../../personas/services/personas.service';
 import { AuthService } from '../../../core/services/auth.service';
+import {
+  PriceTier, exceedsDiscount, normalizePriceList, parsePriceTiers, priceListLabel, tierFor, tierPrice
+} from '../../products/models/price-list';
 
 /**
  * PosSessionService — estado en memoria del POS activo.
@@ -56,6 +59,11 @@ export class PosSessionService {
   readonly customerName      = signal<string>('');
   readonly customerTaxId     = signal<string>('');
   readonly customerTaxIdType = signal<string>('');
+  /** Lista de precios del cliente (1-4). Sin cliente elegido, la 1. */
+  readonly customerPriceList = signal<number>(1);
+
+  /** Las 4 listas de cada artículo del carrito (para cambiar de lista y el tope de descuento). */
+  private tiersByProduct = new Map<string, PriceTier[]>();
 
   // ── Computed totals ────────────────────────────────────────────────────────
   readonly cartTotals = computed(() => {
@@ -94,21 +102,26 @@ export class PosSessionService {
     if (existing) {
       this.updateQuantity(product.id, existing.quantity + quantity);
     } else {
+      const tiers = parsePriceTiers(product.prices, +(product.salePrice ?? 0) || 0);
+      this.tiersByProduct.set(product.id, tiers);
+      const priceList = this.customerPriceList();
+      const price = tierPrice(tiers, priceList);
       const item: PosCartItem = {
         productId:        product.id,
         productSku:       product.sku,
         productName:      product.name,
         productShortName: product.shortName,
         imageUrl:         product.imageUrl,
-        unitPrice:        product.salePrice,
-        salePrice:        product.salePrice,
+        unitPrice:        price,
+        salePrice:        price,
+        priceList,
         quantity,
         discountPct:      0,
         vatPct,
         vatCode:          product.taxRateCode,
         noStock:          product.noStock,
         averageCost:      product.averageCost || product.costPrice || 0,
-        ...calcCartItem({ quantity, salePrice: product.salePrice, discountPct: 0, vatPct })
+        ...calcCartItem({ quantity, salePrice: price, discountPct: 0, vatPct })
       };
       this.cartItems.update(items => [...items, item]);
     }
@@ -169,7 +182,8 @@ export class PosSessionService {
 
   // ─── Customer ──────────────────────────────────────────────────────────────
 
-  setCustomer(id: string, name: string, taxId: string, taxIdType = 'CI'): void {
+  setCustomer(id: string, name: string, taxId: string, taxIdType = 'CI', priceList: unknown = 1): void {
+    this.setCustomerPriceList(normalizePriceList(priceList));
     this.customerId.set(id);
     this.customerName.set(name);
     this.customerTaxId.set(taxId);
@@ -190,6 +204,8 @@ export class PosSessionService {
     // Prioridad 1: cliente por defecto configurado en el terminal
     const terminal = this.activeTerminal();
     if (terminal?.defaultCustomerId) {
+      const def = this.defaultCustomer();
+      this.setCustomerPriceList(def?.id === terminal.defaultCustomerId ? normalizePriceList(def.priceList) : 1);
       this.customerId.set(terminal.defaultCustomerId);
       this.customerName.set(terminal.defaultCustomerName ?? '');
       this.customerTaxId.set(terminal.defaultCustomerTaxId ?? '');
@@ -200,6 +216,7 @@ export class PosSessionService {
     // Prioridad 2: cliente marcado isDefault en Firestore
     const def = this.defaultCustomer();
     if (def) {
+      this.setCustomerPriceList(normalizePriceList(def.priceList));
       this.customerId.set(def.id);
       this.customerName.set(def.name);
       this.customerTaxId.set(def.taxId);
@@ -208,10 +225,57 @@ export class PosSessionService {
     }
 
     // Sin cliente por defecto: limpiar selección
+    this.setCustomerPriceList(1);
     this.customerId.set('');
     this.customerName.set('');
     this.customerTaxId.set('');
     this.customerTaxIdType.set('');
+  }
+
+  // ─── Listas de precios ─────────────────────────────────────────────────────
+
+  itemTiers(productId: string): PriceTier[] { return this.tiersByProduct.get(productId) ?? []; }
+
+  /** Pasa un artículo del carrito a otra lista: cambia su precio. */
+  switchItemPriceList(productId: string, list: number): void {
+    const tiers = this.itemTiers(productId);
+    if (!tiers.length) return;
+    const n = normalizePriceList(list);
+    const price = tierPrice(tiers, n);
+    this.cartItems.update(items => items.map(i => {
+      if (i.productId !== productId) return i;
+      return { ...i, priceList: n, unitPrice: price, salePrice: price, ...calcCartItem({ ...i, salePrice: price }) };
+    }));
+  }
+
+  /**
+   * Cambió la lista del cliente: los artículos que estaban en la anterior con
+   * el precio sin tocar pasan a la nueva (como la factura de Conectate).
+   */
+  private setCustomerPriceList(to: number): void {
+    const from = this.customerPriceList();
+    this.customerPriceList.set(to);
+    if (from === to) return;
+    for (const i of this.cartItems()) {
+      const tiers = this.itemTiers(i.productId);
+      if (!tiers.length || (i.priceList ?? 1) !== from) continue;
+      if (Math.abs(i.salePrice - tierPrice(tiers, from)) > 0.000001) continue;
+      this.switchItemPriceList(i.productId, to);
+    }
+  }
+
+  /** El aviso si un descuento pasa el máximo de la lista de algún artículo del carrito, o null. */
+  discountProblem(pct: number): string | null {
+    for (const i of this.cartItems()) {
+      const tiers = this.itemTiers(i.productId);
+      if (!tiers.length) continue;
+      const t = tierFor(tiers, i.priceList ?? 1);
+      if (exceedsDiscount(t, pct)) {
+        const max = t.maxDiscountPct === Math.round(t.maxDiscountPct) ? t.maxDiscountPct.toFixed(0) : t.maxDiscountPct.toFixed(2);
+        return `El descuento de «${i.productName}» pasa el máximo de la ${priceListLabel(t.list).toLowerCase()} (${max} %).`;
+      }
+    }
+    return null;
   }
 
   // ─── Snapshot for saving ───────────────────────────────────────────────────

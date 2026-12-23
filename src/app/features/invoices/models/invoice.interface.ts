@@ -79,6 +79,7 @@ export interface InvoiceLine {
   averageCost?: number; // costo promedio al momento de la venta — para COGS
   unit?: string;        // unidad de medida (ej: 'UNIDAD', 'KG', 'LT', 'CAJA') — default 'UNIDAD'
   skuAlt?: string;      // código adicional (código de barras, referencia del proveedor, etc.)
+  priceList?: number;   // lista de precios (1-4) con que se puso el precio; ausente si no salió del catálogo
 }
 
 // ─── VAT summary breakdown ────────────────────────────────────────────────────

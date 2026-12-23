@@ -159,6 +159,14 @@
               @if (item.discountPct > 0) {
                 <span class="tl-discount">-{{ item.discountPct }}%</span>
               }
+              <!-- Lista de precios del artículo (sale de la del cliente) -->
+              <select class="form-select form-select-sm d-inline-block w-auto py-0 ms-1" style="font-size:.7rem"
+                      title="Lista de precios" [value]="item.priceList ?? 1"
+                      (change)="switchItemPriceList(item.productId, +$any($event.target).value)">
+                @for (n of priceListNumbers; track n) {
+                  <option [value]="n" [selected]="n === (item.priceList ?? 1)">{{ priceListLabel(n) }} · ${{ itemListPrice(item.productId, n) | number:'1.2-2' }}</option>
+                }
+              </select>
             </div>
             <div class="tl-controls">
               <button class="qty-btn" (click)="decreaseQty(item.productId)">−</button>

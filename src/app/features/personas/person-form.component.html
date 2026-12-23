@@ -336,7 +336,16 @@
             </c-col>
             }
 
-            <!-- Lista de precios -->
+            <!-- Lista de precios (1-4) del cliente: la factura y el POS toman su precio de aquí -->
+            <c-col md="4">
+              <label cLabel>Lista de precios</label>
+              <select cSelect [formControl]="$any(form.get('priceList'))">
+                @for (n of priceListNumbers; track n) { <option [ngValue]="n">{{ priceListLabel(n) }}</option> }
+              </select>
+              <div class="form-text text-muted small">La factura y el POS usan el precio de esta lista.</div>
+            </c-col>
+
+            <!-- Código de tarifa (FacturaEc) -->
             @if (isVisible('customer.priceListCode')) {
             <c-col md="4">
               <label cLabel>{{ fieldLabel('customer.priceListCode') }}

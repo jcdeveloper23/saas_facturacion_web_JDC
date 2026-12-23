@@ -30,6 +30,7 @@ import { TaxRate } from '../../settings/models/settings.interfaces';
 import { PosPaymentModalComponent } from '../components/pos-payment-modal/pos-payment-modal.component';
 import { PosCustomerSearchComponent } from '../components/pos-customer-search/pos-customer-search.component';
 import { PosDiscountModalComponent } from '../components/pos-discount-modal/pos-discount-modal.component';
+import { PRICE_LIST_NUMBERS, parsePriceTiers, priceListLabel, tierPrice } from '../../products/models/price-list';
 
 @Component({
   selector: 'app-pos-main',
@@ -187,9 +188,10 @@ export class PosMainComponent implements OnInit, OnDestroy {
     });
   }
 
-  /** Price shown in the catalog card: salePrice + IVA, rounded to 2dp. */
+  /** Precio de la tarjeta del catálogo: el de la lista del cliente + IVA, a 2 decimales. */
   pvpConIva(p: Product): number {
-    return Math.round(p.salePrice * (1 + (p.taxRate ?? 0) / 100) * 100) / 100;
+    const price = tierPrice(parsePriceTiers(p.prices, +(p.salePrice ?? 0) || 0), this.posSession.customerPriceList());
+    return Math.round(price * (1 + (p.taxRate ?? 0) / 100) * 100) / 100;
   }
 
   @ViewChild('searchInput') searchInput?: ElementRef<HTMLInputElement>;
@@ -226,6 +228,20 @@ export class PosMainComponent implements OnInit, OnDestroy {
     this.posSession.removeItem(productId);
   }
 
+  // ─── Listas de precios ────────────────────────────────────────────────────
+  readonly priceListNumbers = PRICE_LIST_NUMBERS;
+  readonly priceListLabel = priceListLabel;
+
+  itemListPrice(productId: string, list: number): number {
+    return tierPrice(this.posSession.itemTiers(productId), list);
+  }
+
+  switchItemPriceList(productId: string, list: number): void {
+    this.posSession.switchItemPriceList(productId, list);
+    const problem = this.posSession.discountProblem(this.posSession.globalDiscountPct());
+    if (problem) this.notify.warning('Revisa el descuento', problem);
+  }
+
   clearCart(): void {
     this.posSession.clearCart();
     this.notify.info('Ticket borrado', '');
@@ -233,8 +249,8 @@ export class PosMainComponent implements OnInit, OnDestroy {
 
   // ─── Customer ──────────────────────────────────────────────────────────────
 
-  onCustomerSelected(data: { id: string; name: string; taxId: string; taxIdType: string }): void {
-    this.posSession.setCustomer(data.id, data.name, data.taxId, data.taxIdType);
+  onCustomerSelected(data: { id: string; name: string; taxId: string; taxIdType: string; priceList?: number }): void {
+    this.posSession.setCustomer(data.id, data.name, data.taxId, data.taxIdType, data.priceList);
     this.showCustomerSearch.set(false);
   }
 
@@ -243,6 +259,9 @@ export class PosMainComponent implements OnInit, OnDestroy {
   // ─── Discount ─────────────────────────────────────────────────────────────
 
   onDiscountApplied(pct: number): void {
+    // Tope de descuento de la lista de cada artículo (como Conectate).
+    const problem = this.posSession.discountProblem(pct);
+    if (problem) { this.notify.warning('Descuento no permitido', problem); return; }
     this.posSession.setGlobalDiscount(pct);
     this.showDiscountModal.set(false);
   }

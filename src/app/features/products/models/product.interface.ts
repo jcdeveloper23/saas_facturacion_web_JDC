@@ -1,5 +1,8 @@
 import { Timestamp } from '@angular/fire/firestore';
 
+import { PriceTier } from './price-list';
+export type { PriceTier } from './price-list';
+
 // ─── Enums ───────────────────────────────────────────────────────────────────
 
 export type ProductType      = 'product' | 'service';
@@ -56,7 +59,10 @@ export interface Product {
   taxRate?: number;          // denormalized %
 
   // ── Pricing ──────────────────────────────────────────────────────────────────
-  salePrice: number;         // pvp — precio venta al público (sin IVA)
+  salePrice: number;         // pvp — precio venta al público (sin IVA) = prices[0].price SIEMPRE
+  // 4 listas de precios (2026-12-23, como Conectate). Ver `price-list.ts`:
+  // leer con parsePriceTiers(p.prices, p.salePrice); escribir con pricesPayload().
+  prices?: PriceTier[];
   costPrice: number;         // preciocoste — costo de compra
   averageCost: number;       // costemedio — costo promedio ponderado (CF-maintained)
   priceUpdatedAt?: Timestamp;// factualizado
@@ -75,7 +81,20 @@ export interface Product {
   traceable: boolean;        // trazabilidad — serial / lot tracking
 
   // ── Accounting ───────────────────────────────────────────────────────────────
-  purchaseAccountCode?: string; // codsubcuentacom — cuenta contable compras
+  purchaseAccountCode?: string;// codsubcuentacom — cuenta contable compras
+
+  // ── Unidades (Inventario › Unidades de compra/venta, 2026-12-23) ─────────────
+  // Catálogo `companies/{cid}/units`. purchaseUnitFactor = unidades de venta
+  // por cada unidad de compra (una CAJA de 12 UND → 12), ≥ 1.
+  saleUnitCode?: string;
+  saleUnitName?: string;
+  purchaseUnitCode?: string;
+  purchaseUnitName?: string;
+  purchaseUnitFactor?: number;
+
+  // ── Combo (Inventario › Combos): sin stock propio; trackStock false, noStock true
+  isCombo?: boolean;
+  comboItems?: { productId: string; sku: string; name: string; qty: number }[];
 
   // ── Metadata ─────────────────────────────────────────────────────────────────
   createdAt: Timestamp;
@@ -94,7 +113,10 @@ export interface ProductStock {
   pendingReceive: number;    // pterecibir — in transit from transfer
   stockMin: number;          // override per warehouse (0 = use product default)
   stockMax: number;
-  location?: string;         // ubicacion — shelf/aisle reference
+  location?: string;         // ubicacion — bodega/pasillo
+  shelf?: string;            // repisa (2026-12-23)
+  row?: string;              // fila
+  column?: string;           // columna
   lastUpdatedAt?: Timestamp;
   lastUpdatedQty?: number;   // cantidadultreg
 }
@@ -172,6 +194,8 @@ export interface StockTransferLine {
 
 export interface StockTransfer {
   id: string;
+  number?: string;           // TRA-000001 (counters/stockDocuments, campo `transfer`)
+  waybillId?: string;        // guía de remisión generada desde el traspaso
   status: TransferStatus;
   originWarehouseCode: string;
   originWarehouseName?: string;
@@ -200,8 +224,25 @@ export interface Family {
   accountingCode?: string;   // codcuenta
   imageUrl?: string;
   isActive: boolean;
+  // ── Como Migo (2026-12-23), todos opcionales ──
+  productType?: ProductType;               // tipo por defecto de sus artículos nuevos
+  marginPcts?: number[];                   // % de ganancia listas 1-4; prellenan el artículo nuevo
+  commissionPct?: number;
+  posDefaultProductId?: string | null;     // producto simple por defecto en el POS
+  posDefaultProductName?: string | null;
+  accounts?: FamilyAccounts;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+/** Cuentas de la categoría (códigos del plan). Taxed = IVA > 0; Zero = IVA 0 %. */
+export interface FamilyAccounts {
+  inventoryTaxed?: string;
+  inventoryZero?: string;
+  salesTaxed?: string;
+  salesZero?: string;
+  costTaxed?: string;
+  costZero?: string;
 }
 
 // ─── Manufacturer / Brand ─────────────────────────────────────────────────────

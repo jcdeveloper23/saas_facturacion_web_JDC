@@ -456,6 +456,26 @@
                         [readonly]="!isEditable()">
                     </div>
                   </div>
+                  <!-- Lista de precios de la línea y su tope de descuento -->
+                  @if (lineTierAt(i); as t) {
+                  <div class="d-flex align-items-center gap-2 mt-1">
+                    @if (isEditable()) {
+                    <select cSelect sizing="sm" style="width:auto; font-size:.72rem; padding-top:0; padding-bottom:0"
+                      [value]="t.list" (change)="switchLinePriceList(i, +$any($event.target).value)"
+                      title="Lista de precios">
+                      @for (n of priceListNumbers; track n) {
+                      <option [value]="n" [selected]="n === t.list">{{ priceListLabel(n) }} · $ {{ linePrice(i, n) | number:'1.2-2' }}</option>
+                      }
+                    </select>
+                    } @else {
+                    <span class="text-muted" style="font-size:.72rem">{{ priceListLabel(t.list) }}</span>
+                    }
+                    @if (t.maxDiscountPct > 0) {
+                    <span style="font-size:.7rem" [class.text-danger]="lineOverMax(i)" [class.fw-semibold]="lineOverMax(i)"
+                      [class.text-muted]="!lineOverMax(i)">Desc. máx. {{ pctText(t.maxDiscountPct) }} %</span>
+                    }
+                  </div>
+                  }
                 </td>
 
                 <!-- Cantidad -->

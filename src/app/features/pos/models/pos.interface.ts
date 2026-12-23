@@ -90,6 +90,7 @@ export interface PosCartItem {
   subtotal: number;               // qty * salePrice * (1 - discountPct/100)
   vatAmount: number;
   lineTotal: number;
+  priceList?: number;             // lista de precios (1-4) con que se puso el precio
 }
 
 // ─── Payment split ────────────────────────────────────────────────────────────

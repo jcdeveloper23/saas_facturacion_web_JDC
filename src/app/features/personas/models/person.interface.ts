@@ -173,6 +173,8 @@ export interface Person {
   // ── Status & audit ──────────────────────────────────────────────────────────
   isActive: boolean;
   notes?: string;
+  /** Lista de precios del cliente (1-4, por defecto 1), como Conectate. Va en la raíz. */
+  priceList?: number;
   createdAt: Timestamp;
   updatedAt: Timestamp;
   deactivatedAt?: Timestamp;
