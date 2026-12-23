@@ -58,7 +58,7 @@ const COMPANY_DEFAULT_ROLES = [
             'quotes.view', 'quotes.create', 'quotes.edit',
             'orders.view', 'orders.create', 'orders.edit',
             'purchases.view', 'purchases.create', 'purchases.edit',
-            'stock.view',
+            // Sin inventario, ni verlo (2026-12-23): se da en Perfiles y roles.
             'personas.view', 'personas.create', 'personas.edit',
             'sri.view', 'settings.view',
             'team_management.view', 'team_management.create', 'team_management.edit',
@@ -77,6 +77,8 @@ const COMPANY_DEFAULT_ROLES = [
             // Da de alta proveedores y el artículo de sus compras (2026-10-07).
             'products.view', 'products.create',
             'suppliers.view', 'suppliers.create', 'suppliers.edit',
+            // Ve Inventario (2026-12-23); moverlo se da en Perfiles y roles.
+            'stock.view',
             'sri.view', 'settings.view',
             // Nómina (PLAN_NOMINA.md D-N2, §6.4): ve, abre, recalcula y aprueba.
             'payroll.view', 'payroll.create', 'payroll.edit',

@@ -79,7 +79,7 @@ const ROLE_MATRIX: { [role: string]: Record<string, ModulePermissions> } = {
     quotes:          { read: true, create: true, update: true },
     orders:          { read: true, create: true, update: true },
     purchases:       { read: true, create: true, update: true },
-    stock:           { read: true }, // inventario: se da en Perfiles y roles (2026-12-23)
+    // Sin inventario, ni verlo (2026-12-23): se da en Perfiles y roles.
     personas:        { read: true, create: true, update: true },
     settings:        { read: true },
     sri:             { read: true },
@@ -128,6 +128,8 @@ const ROLE_MATRIX: { [role: string]: Record<string, ModulePermissions> } = {
     suppliers:       { read: true, create: true, update: true },
     // Crea el artículo de su compra (2026-10-07); no edita el catálogo.
     products:        { read: true, create: true },
+    // Ve Inventario (2026-12-23); moverlo se da en Perfiles y roles.
+    stock:           { read: true },
     sri:             { read: true },
     settings:        { read: true },
     // Nómina (D-N2): ve, abre, recalcula y aprueba; no borra.
@@ -273,7 +275,11 @@ export class PermissionsService {
 
       if (snap.exists()) {
         const roleData = snap.data() as Role;
-        const perms    = roleData.permissions ?? [];
+        const perms    = [...(roleData.permissions ?? [])];
+        // Admin y contador ven Inventario (2026-12-23). Los roles de contador
+        // ya guardados no traen stock.view; mover inventario sigue pidiendo
+        // stock.create/edit/delete. Igual en Conectate (effectivePermissions).
+        if (roleCode === 'accountant' && !perms.includes('stock.view')) perms.push('stock.view');
         console.group(`%c[PermissionsService] Rol cargado desde Firestore`, 'color:#22c55e;font-weight:bold');
         console.log('fuente:', source);
         console.log('permisos (' + perms.length + '):', JSON.stringify(perms, null, 3));

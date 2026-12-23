@@ -177,7 +177,7 @@ export const COMPANY_DEFAULT_ROLES: Omit<Role, 'id' | 'createdAt' | 'updatedAt'>
       'quotes.view', 'quotes.create', 'quotes.edit',
       'orders.view', 'orders.create', 'orders.edit',
       'purchases.view', 'purchases.create', 'purchases.edit',
-      'stock.view',
+      // Sin inventario, ni verlo (2026-12-23): se da en Perfiles y roles.
       'personas.view', 'personas.create', 'personas.edit',
       'sri.view',
       'settings.view',
@@ -203,6 +203,7 @@ export const COMPANY_DEFAULT_ROLES: Omit<Role, 'id' | 'createdAt' | 'updatedAt'>
       'customers.view',
       'suppliers.view',
       'products.view',
+      'stock.view',
       'sri.view',
       'settings.view',
       // Nómina (PLAN_NOMINA.md D-N2, §6.4). Espejo de setup-company.ts.

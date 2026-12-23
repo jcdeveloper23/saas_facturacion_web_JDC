@@ -8,12 +8,14 @@
  * por defecto (web, Conectate y firestore.rules) y la siembra de `setupCompany`
  * ya no le dan inventario al vendedor. Pero las empresas que ya existen guardan
  * su copia en `companies/{cid}/roles/seller`, que MANDA sobre la matriz: este
- * script le quita `stock.create`, `stock.edit` y `stock.delete`. Deja
- * `stock.view`.
+ * script le quita `stock.view`, `stock.create`, `stock.edit` y `stock.delete`
+ * (el vendedor tampoco VE Inventario). También al rol de plataforma
+ * `roles/seller`, que usan las empresas sin copia propia.
  *
  * Ojo: si el administrador de una empresa le dio inventario al vendedor a
  * propósito, también se lo quita. En seco se listan las empresas cuyo rol fue
- * editado después de crearse (`updatedAt`): revísalas y, para dejarlas como
+ * editado después de crearse (`updatedAt` más de un minuto tras `createdAt`):
+ * revísalas y, para dejarlas como
  * están, pásalas con --skip=cid1,cid2.
  *
  * EJECUCIÓN, sin claves descargadas (con tu sesión de gcloud):
@@ -32,12 +34,20 @@ const SKIP = new Set(
   (process.argv.find((a) => a.startsWith('--skip=')) || '--skip=').slice('--skip='.length).split(',').filter(Boolean),
 );
 const PROJECT = process.env.GCLOUD_PROJECT || 'accounting-system-a5c9f';
-const QUITAR = ['stock.create', 'stock.edit', 'stock.delete'];
+const QUITAR = ['stock.view', 'stock.create', 'stock.edit', 'stock.delete'];
 
 admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: PROJECT });
 const db = admin.firestore();
 
 (async () => {
+  const plataforma = db.collection('roles').doc('seller');
+  const base = await plataforma.get();
+  const sobranBase = base.exists ? QUITAR.filter((p) => (base.get('permissions') || []).includes(p)) : [];
+  console.log(`roles/seller (plataforma): ${sobranBase.length ? '− ' + sobranBase.join(', ') : 'nada que quitar'}`);
+  if (APPLY && sobranBase.length) {
+    await plataforma.update({ permissions: admin.firestore.FieldValue.arrayRemove(...sobranBase) });
+  }
+
   const empresas = await db.collection('companies').get();
   console.log(`${empresas.size} empresas. ${APPLY ? 'ESCRIBIENDO' : 'En seco, no escribe.'}`);
   let cambian = 0;
@@ -60,7 +70,13 @@ const db = admin.firestore();
       continue;
     }
     cambian += 1;
-    const editado = rol.get('updatedAt') ? '  ⚠ rol editado a mano: revisa si fue a propósito' : '';
+    // La siembra guarda updatedAt = createdAt: solo cuenta como editado si
+    // cambió más de un minuto después de crearse.
+    const creado = rol.get('createdAt')?.toMillis?.() ?? 0;
+    const cambiado = rol.get('updatedAt')?.toMillis?.() ?? 0;
+    const editado = cambiado - creado > 60000
+      ? `  ⚠ rol editado el ${new Date(cambiado).toISOString().slice(0, 10)}: revisa si fue a propósito`
+      : '';
     console.log(`  ${c.id} ${nombre}: − ${sobran.join(', ')}${editado}`);
     if (APPLY) {
       await ref.update({
