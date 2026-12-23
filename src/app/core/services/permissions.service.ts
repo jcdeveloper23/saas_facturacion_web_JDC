@@ -79,7 +79,7 @@ const ROLE_MATRIX: { [role: string]: Record<string, ModulePermissions> } = {
     quotes:          { read: true, create: true, update: true },
     orders:          { read: true, create: true, update: true },
     purchases:       { read: true, create: true, update: true },
-    stock:           { read: true, create: true, update: true },
+    stock:           { read: true }, // inventario: se da en Perfiles y roles (2026-12-23)
     personas:        { read: true, create: true, update: true },
     settings:        { read: true },
     sri:             { read: true },

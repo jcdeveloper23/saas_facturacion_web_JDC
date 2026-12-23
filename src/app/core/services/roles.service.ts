@@ -177,7 +177,7 @@ export const COMPANY_DEFAULT_ROLES: Omit<Role, 'id' | 'createdAt' | 'updatedAt'>
       'quotes.view', 'quotes.create', 'quotes.edit',
       'orders.view', 'orders.create', 'orders.edit',
       'purchases.view', 'purchases.create', 'purchases.edit',
-      'stock.view', 'stock.create', 'stock.edit',
+      'stock.view',
       'personas.view', 'personas.create', 'personas.edit',
       'sri.view',
       'settings.view',

@@ -28,7 +28,7 @@ const COMPANY_DEFAULT_ROLES = [
       'quotes.view', 'quotes.create', 'quotes.edit',
       'orders.view', 'orders.create', 'orders.edit',
       'purchases.view', 'purchases.create', 'purchases.edit',
-      'stock.view', 'stock.create', 'stock.edit',
+      'stock.view',
       'personas.view', 'personas.create', 'personas.edit',
       'sri.view', 'settings.view',
       'team_management.view', 'team_management.create', 'team_management.edit',
