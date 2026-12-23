@@ -4,8 +4,11 @@ import { logger } from 'firebase-functions/v2';
 import { getAccountMapping } from './utils/get-account-mapping';
 import { EntryResult, ecuadorYear, purchaseNeedsEntry } from './utils/payment-entry';
 import {
-  ProductKind, buildPurchaseEntryLines, chosenExpenseCodes, purchaseAccountingDate, purchaseVatTreatment,
+  ProductKind, buildPurchaseEntryLines, chosenExpenseCodes, purchaseAccountingDate, purchaseLineVatPct,
+  purchaseVatTreatment,
 } from './utils/purchase-entry';
+import { productVatPct } from './utils/category-accounts';
+import { loadCategoryAccountResolver } from './utils/category-accounts-loader';
 
 // ─── Asiento automático al recibir una compra ──────────────────────────────────
 //
@@ -129,6 +132,8 @@ export type PreparedPurchaseEntry =
       isBalanced: true;
       ref: string;
       supplier: string;
+      /** Cuentas de categoría no válidas que se cambiaron por la del mapeo. */
+      accountWarnings: string[];
     }
   | { ok: false; reason: string };
 
@@ -154,6 +159,7 @@ export function purchaseEntryDoc(
     totalDebit:  p.totalDebit,
     totalCredit: p.totalCredit,
     isBalanced:  true,
+    ...(p.accountWarnings?.length ? { accountWarnings: p.accountWarnings } : {}),
     createdBy:   'system',
     createdAt:   now,
     updatedAt:   now,
@@ -238,12 +244,24 @@ export async function preparePurchaseEntry(
   }
 
   const companyMapping = await getAccountMapping(companyId);
+  // Líneas de inventario sin cuenta propia: la de inventario de su categoría
+  // (2026-12-23); sin categoría con cuentas, la del mapeo como siempre.
+  const resolver = await loadCategoryAccountResolver(companyId, productIds, companyMapping, products);
   const built = buildPurchaseEntryLines(after, products, {
     inventory:       companyMapping.inventory,
     purchaseExpense: companyMapping.purchaseExpense,
     ivaCredit:       PURCHASE_FIXED_ACCOUNTS.ivaCredit,
     accountsPayable: PURCHASE_FIXED_ACCOUNTS.accountsPayable,
-  }, expenseNames);
+  }, expenseNames, (l) => {
+    const pid = l.productId ? String(l.productId) : null;
+    const vat = purchaseLineVatPct(l) ?? productVatPct(pid ? products.get(pid) : undefined);
+    return resolver.resolve('inventory', pid, vat).account;
+  });
+  const accountWarnings = resolver.warnings;
+  if (accountWarnings.length) {
+    logger.warn('[generateJournalEntryFromPurchase] Cuentas de categoría no válidas: se usó la del mapeo',
+      { companyId, purchaseId, accountWarnings });
+  }
 
   const entryLines: JournalEntryLine[] = built.map((l) => ({
     id:             crypto.randomUUID(),
@@ -267,7 +285,10 @@ export async function preparePurchaseEntry(
     return { ok: false, reason: 'unbalanced' };
   }
 
-  return { ok: true, fecha, periodYear, periodId, entryLines, totalDebit, totalCredit, isBalanced: true, ref, supplier };
+  return {
+    ok: true, fecha, periodYear, periodId, entryLines, totalDebit, totalCredit, isBalanced: true, ref, supplier,
+    accountWarnings,
+  };
 }
 
 export const generateJournalEntryFromPurchase = onDocumentWritten(

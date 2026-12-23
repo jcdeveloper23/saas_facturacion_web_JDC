@@ -43,7 +43,24 @@ export interface PurchaseEntryAccounts {
  * 2026-10-07, su cuenta contable de compras (`purchaseAccountCode`, el campo
  * «cuenta contable compras» de la web).
  */
-export interface ProductKind { trackStock?: boolean; type?: string; noStock?: boolean; purchaseAccountCode?: string; }
+export interface ProductKind {
+  trackStock?: boolean; type?: string; noStock?: boolean; purchaseAccountCode?: string;
+  /** Para la cuenta de inventario de su categoría (2026-12-23). */
+  familyId?: string; taxRate?: number; taxRateCode?: string;
+}
+
+/**
+ * La cuenta de inventario de una línea de inventario SIN cuenta propia (ni de
+ * la línea ni del artículo): la de su categoría según el IVA de la línea, o
+ * la del mapeo. La da `CategoryAccountResolver` (utils/category-accounts.ts).
+ */
+export type InventoryAccountFor = (line: Record<string, any>) => AccountRef;
+
+/** El IVA de una línea de compra: el suyo (`taxRate`/`vatPct`) o undefined. */
+export function purchaseLineVatPct(l: Record<string, any>): number | undefined {
+  const v = l?.taxRate ?? l?.vatPct;
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
 
 export interface PurchaseEntryLine {
   accountCode: string;
@@ -131,6 +148,7 @@ export function buildPurchaseEntryLines(
   products: Map<string, ProductKind>,
   accounts: PurchaseEntryAccounts,
   expenseNames: Map<string, string>,
+  inventoryFor?: InventoryAccountFor,
 ): PurchaseEntryLine[] {
   const ref = purchase.fullNumber ?? '';
   const supplier = purchase.supplierName ?? 'Proveedor';
@@ -150,7 +168,9 @@ export function buildPurchaseEntryLines(
     const monto = lineSubtotal(l);
     if (!(monto > 0)) continue;
     const code = lineAccountCode(l, products);
-    const porDefecto = isInventoryLine(l, products) ? accounts.inventory : accounts.purchaseExpense;
+    const porDefecto = isInventoryLine(l, products)
+      ? (inventoryFor ? inventoryFor(l) : accounts.inventory)
+      : accounts.purchaseExpense;
     const nombre = expenseNames.get(code) ?? (code === l.expenseAccountCode ? l.expenseAccountName : undefined) ?? code;
     sumar(code ? { code, name: nombre } : porDefecto, monto, Math.max(0, lineTax(l, monto)));
   }

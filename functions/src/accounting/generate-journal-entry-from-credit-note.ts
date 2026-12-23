@@ -1,27 +1,32 @@
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import * as admin from 'firebase-admin';
 import { getAccountMapping } from './utils/get-account-mapping';
+import { CategoryAccountResolver, splitSalesBase } from './utils/category-accounts';
+import { loadCategoryAccountResolver } from './utils/category-accounts-loader';
 import { SRI_DONE } from '../utils/electronic-invoicing';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-interface CreditNoteLine {
+export interface CreditNoteLine {
+  productId?: string | null;
   description: string;
   quantity: number;
   unitPrice: number;
   lineTotal: number;
+  subtotal?: number;
+  vatPct?: number;
   taxRate: number;
   taxAmount: number;
   averageCost?: number;  // para revertir COGS si aplica
 }
 
-interface VatSummaryLine {
+export interface VatSummaryLine {
   vatPct: number;
   taxableBase: number;
   vatAmount: number;
 }
 
-interface CreditNoteDoc {
+export interface CreditNoteDoc {
   status: string;
   sriStatus?: string;
   isCreditNote: boolean;
@@ -41,7 +46,7 @@ interface CreditNoteDoc {
   accountingEntryId?: string;
 }
 
-interface JournalEntryLine {
+export interface JournalEntryLine {
   id: string;
   accountCode: string;
   accountName: string;
@@ -56,12 +61,19 @@ interface JournalEntryLine {
 
 function round2(n: number): number { return Math.round(n * 100) / 100; }
 
+/** El IVA de una línea de NC: Conectate guarda `vatPct` y `taxRate`; la web, `taxRate`. */
+function lineVatPct(l: CreditNoteLine): number {
+  return Number(l.vatPct ?? l.taxRate ?? 0);
+}
+
 // ─── Build credit note journal entry lines ────────────────────────────────────
 // Asiento inverso al de la factura: devolvemos ingreso y anulamos IVA cobrado.
 // Débito: Ventas (reversa del ingreso), Débito: IVA en Ventas
 // Crédito: Cuentas por Cobrar (reducción de la deuda del cliente)
 
-function buildCreditNoteLines(note: CreditNoteDoc, accounts: { sales15: { code: string; name: string }; sales0: { code: string; name: string }; salesExempt: { code: string; name: string }; ivaCollected: { code: string; name: string }; accountsReceivable: { code: string; name: string }; cogs: { code: string; name: string }; inventory: { code: string; name: string } }): JournalEntryLine[] {
+// Cuentas por categoría (2026-12-23): la misma cascada que la factura
+// (utils/category-accounts.ts), para que la NC revierta las mismas cuentas.
+export function buildCreditNoteLines(note: CreditNoteDoc, accounts: { sales15: { code: string; name: string }; sales0: { code: string; name: string }; salesExempt: { code: string; name: string }; ivaCollected: { code: string; name: string }; accountsReceivable: { code: string; name: string }; cogs: { code: string; name: string }; inventory: { code: string; name: string } }, resolver: CategoryAccountResolver): JournalEntryLine[] {
   const lines: JournalEntryLine[] = [];
   const ref = note.fullNumber;
 
@@ -81,27 +93,25 @@ function buildCreditNoteLines(note: CreditNoteDoc, accounts: { sales15: { code: 
   const vatSummary = note.vatSummary ?? [];
 
   if (vatSummary.length > 0) {
+    const salesLines = (note.lines ?? []).map((l) => ({
+      productId: l.productId ?? null,
+      vatPct:    lineVatPct(l),
+      base:      Number(l.lineTotal ?? l.subtotal ?? 0),
+    }));
     for (const vat of vatSummary) {
-      let salesAccount: { code: string; name: string };
-      if (vat.vatPct === 0) {
-        salesAccount = accounts.sales0;
-      } else if (vat.vatPct > 0) {
-        salesAccount = accounts.sales15;
-      } else {
-        salesAccount = accounts.salesExempt;
-      }
-
       if (vat.taxableBase > 0) {
-        lines.push({
-          id:            crypto.randomUUID(),
-          accountCode:   salesAccount.code,
-          accountName:   salesAccount.name,
-          debit:         round2(vat.taxableBase),
-          credit:        0,
-          costCenterId:  null,
-          costCenterName:null,
-          description:   `Reversa venta ${vat.vatPct}% IVA — ${ref}`
-        });
+        for (const part of splitSalesBase(vat.vatPct, round2(vat.taxableBase), salesLines, resolver)) {
+          lines.push({
+            id:            crypto.randomUUID(),
+            accountCode:   part.account.code,
+            accountName:   part.account.name,
+            debit:         round2(part.amount),
+            credit:        0,
+            costCenterId:  null,
+            costCenterName:null,
+            description:   `Reversa venta ${vat.vatPct}% IVA — ${ref}`
+          });
+        }
       }
 
       // Debit: IVA collected (reverse the IVA credit)
@@ -149,12 +159,14 @@ function buildCreditNoteLines(note: CreditNoteDoc, accounts: { sales15: { code: 
     if (!invLine.averageCost || invLine.averageCost <= 0) continue;
     const cogs = round2(invLine.quantity * invLine.averageCost);
     if (cogs <= 0) continue;
+    const invAcc  = resolver.resolve('inventory', invLine.productId, lineVatPct(invLine)).account;
+    const costAcc = resolver.resolve('cost', invLine.productId, lineVatPct(invLine)).account;
 
     // Reverse COGS: credit Costo de Ventas, debit Inventario (re-ingresa mercadería)
     lines.push({
       id:            crypto.randomUUID(),
-      accountCode:   accounts.inventory.code,
-      accountName:   accounts.inventory.name,
+      accountCode:   invAcc.code,
+      accountName:   invAcc.name,
       debit:         cogs,
       credit:        0,
       costCenterId:  null,
@@ -163,8 +175,8 @@ function buildCreditNoteLines(note: CreditNoteDoc, accounts: { sales15: { code: 
     });
     lines.push({
       id:            crypto.randomUUID(),
-      accountCode:   accounts.cogs.code,
-      accountName:   accounts.cogs.name,
+      accountCode:   costAcc.code,
+      accountName:   costAcc.name,
       debit:         0,
       credit:        cogs,
       costCenterId:  null,
@@ -235,7 +247,16 @@ export async function generateJournalEntryFromCreditNoteInternal(
   });
 
   const accounts = await getAccountMapping(companyId);
-  const lines    = buildCreditNoteLines(after, accounts);
+  const resolver = await loadCategoryAccountResolver(
+    companyId,
+    (after.lines ?? []).map((l) => l.productId).filter((id): id is string => typeof id === 'string'),
+    accounts,
+  );
+  const lines    = buildCreditNoteLines(after, accounts, resolver);
+  const accountWarnings = resolver.warnings;
+  if (accountWarnings.length) {
+    console.warn('[generateJournalEntryFromCreditNote] Cuentas de categoría o artículo no válidas:', invoiceId, accountWarnings);
+  }
 
   const totalDebit  = round2(lines.reduce((s, l) => s + l.debit,  0));
   const totalCredit = round2(lines.reduce((s, l) => s + l.credit, 0));
@@ -265,6 +286,7 @@ export async function generateJournalEntryFromCreditNoteInternal(
     totalDebit,
     totalCredit,
     isBalanced,
+    ...(accountWarnings.length ? { accountWarnings } : {}),
     createdBy:   'system',
     createdAt:   now,
     updatedAt:   now

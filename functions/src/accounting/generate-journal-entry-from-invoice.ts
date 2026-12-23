@@ -1,11 +1,14 @@
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import * as admin from 'firebase-admin';
 import { getAccountMapping } from './utils/get-account-mapping';
+import { CategoryAccountResolver, splitSalesBase } from './utils/category-accounts';
+import { loadCategoryAccountResolver } from './utils/category-accounts-loader';
 import { SRI_DONE } from '../utils/electronic-invoicing';
 
 // ─── Types (mirrored from frontend models to avoid cross-module imports) ──────
 
-interface InvoiceLine {
+export interface InvoiceLine {
+  productId?: string;
   description: string;
   quantity: number;
   unitPrice: number;
@@ -16,13 +19,13 @@ interface InvoiceLine {
   averageCost?: number;  // costo promedio del producto al momento de la venta
 }
 
-interface VatSummaryLine {
+export interface VatSummaryLine {
   vatPct: number;
   taxableBase: number;
   vatAmount: number;
 }
 
-interface InvoiceDoc {
+export interface InvoiceDoc {
   status: string;
   sriStatus?: string;
   fullNumber: string;
@@ -41,7 +44,7 @@ interface InvoiceDoc {
   costCenterName?: string;
 }
 
-interface JournalEntryLine {
+export interface JournalEntryLine {
   id: string;
   accountCode: string;
   accountName: string;
@@ -59,7 +62,11 @@ function round2(n: number): number { return Math.round(n * 100) / 100; }
 
 // ─── Build journal entry lines for an invoice ─────────────────────────────────
 
-function buildInvoiceLines(invoice: InvoiceDoc, accounts: { sales15: { code: string; name: string }; sales0: { code: string; name: string }; salesExempt: { code: string; name: string }; ivaCollected: { code: string; name: string }; accountsReceivable: { code: string; name: string }; cogs: { code: string; name: string }; inventory: { code: string; name: string } }): JournalEntryLine[] {
+// Cuentas de venta, costo e inventario por artículo (2026-12-23): la cascada
+// artículo → categoría (según el IVA de la línea) → empresa, en
+// utils/category-accounts.ts. Sin categorías con cuentas sale lo de antes: una
+// línea de ventas por tarifa y todo el costo a cogs / inventory del mapeo.
+export function buildInvoiceLines(invoice: InvoiceDoc, accounts: { sales15: { code: string; name: string }; sales0: { code: string; name: string }; salesExempt: { code: string; name: string }; ivaCollected: { code: string; name: string }; accountsReceivable: { code: string; name: string }; cogs: { code: string; name: string }; inventory: { code: string; name: string } }, resolver: CategoryAccountResolver): JournalEntryLine[] {
   const lines: JournalEntryLine[] = [];
 
   // Debit: Accounts Receivable (total including IVA)
@@ -74,28 +81,26 @@ function buildInvoiceLines(invoice: InvoiceDoc, accounts: { sales15: { code: str
     description:   `${invoice.customerName} — ${invoice.fullNumber}`
   });
 
-  // Credit: Sales per VAT rate
+  // Credit: Sales per VAT rate (y, dentro de la tarifa, por cuenta de categoría)
+  const salesLines = (invoice.lines ?? []).map((l) => ({
+    productId: l.productId,
+    vatPct:    Number(l.vatPct ?? 0),
+    base:      Number(l.subtotal ?? 0),
+  }));
   for (const vat of (invoice.vatSummary ?? [])) {
-    let salesAccount: { code: string; name: string };
-    if (vat.vatPct === 0) {
-      salesAccount = accounts.sales0;
-    } else if (vat.vatPct > 0) {
-      salesAccount = accounts.sales15; // covers 5%, 8%, 15%
-    } else {
-      salesAccount = accounts.salesExempt;
-    }
-
     if (vat.taxableBase > 0) {
-      lines.push({
-        id:            crypto.randomUUID(),
-        accountCode:   salesAccount.code,
-        accountName:   salesAccount.name,
-        debit:         0,
-        credit:        round2(vat.taxableBase),
-        costCenterId:  invoice.costCenterId ?? null,
-        costCenterName:invoice.costCenterName ?? null,
-        description:   `Ventas ${vat.vatPct}% IVA — ${invoice.fullNumber}`
-      });
+      for (const part of splitSalesBase(vat.vatPct, round2(vat.taxableBase), salesLines, resolver)) {
+        lines.push({
+          id:            crypto.randomUUID(),
+          accountCode:   part.account.code,
+          accountName:   part.account.name,
+          debit:         0,
+          credit:        round2(part.amount),
+          costCenterId:  invoice.costCenterId ?? null,
+          costCenterName:invoice.costCenterName ?? null,
+          description:   `Ventas ${vat.vatPct}% IVA — ${invoice.fullNumber}`
+        });
+      }
     }
 
     // Credit: IVA collected
@@ -144,11 +149,14 @@ function buildInvoiceLines(invoice: InvoiceDoc, accounts: { sales15: { code: str
     if (!invLine.averageCost || invLine.averageCost <= 0) continue;
     const cogs = round2(invLine.quantity * invLine.averageCost);
     if (cogs <= 0) continue;
+    const vatPct    = Number(invLine.vatPct ?? 0);
+    const costAcc   = resolver.resolve('cost', invLine.productId, vatPct).account;
+    const invAcc    = resolver.resolve('inventory', invLine.productId, vatPct).account;
 
     lines.push({
       id:            crypto.randomUUID(),
-      accountCode:   accounts.cogs.code,
-      accountName:   accounts.cogs.name,
+      accountCode:   costAcc.code,
+      accountName:   costAcc.name,
       debit:         cogs,
       credit:        0,
       costCenterId:  invoice.costCenterId ?? null,
@@ -157,8 +165,8 @@ function buildInvoiceLines(invoice: InvoiceDoc, accounts: { sales15: { code: str
     });
     lines.push({
       id:            crypto.randomUUID(),
-      accountCode:   accounts.inventory.code,
-      accountName:   accounts.inventory.name,
+      accountCode:   invAcc.code,
+      accountName:   invAcc.name,
       debit:         0,
       credit:        cogs,
       costCenterId:  invoice.costCenterId ?? null,
@@ -230,7 +238,16 @@ export async function generateJournalEntryFromInvoiceInternal(
 
   // Resolve account codes from company-level settings (falls back to defaults)
   const accounts = await getAccountMapping(companyId);
-  const lines    = buildInvoiceLines(after, accounts);
+  const resolver = await loadCategoryAccountResolver(
+    companyId,
+    (after.lines ?? []).map((l) => l.productId).filter((id): id is string => typeof id === 'string'),
+    accounts,
+  );
+  const lines    = buildInvoiceLines(after, accounts, resolver);
+  const accountWarnings = resolver.warnings;
+  if (accountWarnings.length) {
+    console.warn('[generateJournalEntryFromInvoice] Cuentas de categoría o artículo no válidas:', invoiceId, accountWarnings);
+  }
 
   const totalDebit  = round2(lines.reduce((s, l) => s + l.debit,  0));
   const totalCredit = round2(lines.reduce((s, l) => s + l.credit, 0));
@@ -261,6 +278,7 @@ export async function generateJournalEntryFromInvoiceInternal(
     totalDebit,
     totalCredit,
     isBalanced,
+    ...(accountWarnings.length ? { accountWarnings } : {}),
     createdBy:   'system',
     createdAt:   now,
     updatedAt:   now
