@@ -63,6 +63,8 @@ export const checkPlanLimit = onCall(async (request) => {
     creditNotes:    { source: 'usage',   usageField: 'creditNotesEmitted',     limitPath: ['sri', 'creditNotesPerMonth']          },
     debitNotes:     { source: 'usage',   usageField: 'debitNotesEmitted',      limitPath: ['sri', 'debitNotesPerMonth']           },
     retentions:     { source: 'usage',   usageField: 'retentionsEmitted',      limitPath: ['sri', 'retentionsPerMonth']           },
+    // Guías de remisión (2026-12-23): cuenta onWaybillEmit, tope en emitWaybill.
+    remissions:     { source: 'usage',   usageField: 'remissionsEmitted',      limitPath: ['sri', 'remissionsPerMonth']           },
     totalSriDocs:   { source: 'usage',   usageField: 'totalSriDocsEmitted',    limitPath: ['sri', 'totalSriDocsPerMonth']         },
     personas:       { source: 'company', companyField: 'totalPersonasActive',  limitPath: ['masterData', 'personasTotal']         },
     customers:      { source: 'company', companyField: 'totalCustomersActive', limitPath: ['masterData', 'customersTotal']        },

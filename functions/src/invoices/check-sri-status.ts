@@ -8,7 +8,7 @@ const SRI_AUTH_DEFAULTS = {
   production: 'https://cel.sri.gob.ec/comprobantes-electronicos-ws/AutorizacionComprobantesOffline?wsdl',
 };
 
-type SriDocType = 'invoice' | 'retention' | 'debitNote' | 'purchaseSettlement';
+type SriDocType = 'invoice' | 'retention' | 'debitNote' | 'purchaseSettlement' | 'waybill';
 
 const COLLECTION_MAP: Record<SriDocType, string> = {
   invoice:   'invoices',
@@ -17,6 +17,9 @@ const COLLECTION_MAP: Record<SriDocType, string> = {
   // Liquidación de compra (2026-11-05): autorizada aquí, onPurchaseSettlementEmit
   // la pasa a recibida y hace el RIDE y el correo.
   purchaseSettlement: 'purchases',
+  // Guía de remisión (2026-12-23): autorizada aquí, onWaybillEmit hace el RIDE
+  // y el correo.
+  waybill: 'waybills',
 };
 
 const DOC_LABEL: Record<SriDocType, string> = {
@@ -24,6 +27,7 @@ const DOC_LABEL: Record<SriDocType, string> = {
   retention: 'Retención',
   debitNote: 'Nota de Débito',
   purchaseSettlement: 'Liquidación de compra',
+  waybill: 'Guía de remisión',
 };
 
 async function callSriAuthorization(wsdlUrl: string, accessKey: string): Promise<string> {

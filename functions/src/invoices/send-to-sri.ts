@@ -196,7 +196,7 @@ async function withRetry<T>(
 
 // ─── Document-type config ─────────────────────────────────────────────────────
 
-type SriDocType = 'invoice' | 'retention' | 'debitNote' | 'creditNote' | 'purchaseSettlement';
+type SriDocType = 'invoice' | 'retention' | 'debitNote' | 'creditNote' | 'purchaseSettlement' | 'waybill';
 
 interface DocTypeConfig {
   collection: string;
@@ -225,6 +225,12 @@ const DOC_TYPE_CONFIGS: Record<SriDocType, DocTypeConfig> = {
     collection: 'purchases',
     signedXmlPath: (id, cid) => `companies/${cid}/xml/lc-${id}-signed.xml`,
     docLabel: 'Liquidación de compra',
+  },
+  // Guía de remisión (codDoc 06, 2026-12-23): vive en waybills.
+  waybill: {
+    collection: 'waybills',
+    signedXmlPath: (id, cid) => `companies/${cid}/xml/gr-${id}-signed.xml`,
+    docLabel: 'Guía de remisión',
   },
   creditNote: {
     collection: 'invoices',                                              // NC viven en la misma colección que facturas
@@ -441,7 +447,7 @@ export const sendToSri = onCall(async (request) => {
   const {
     invoiceId,      // legacy param
     documentId,     // new param
-    documentType,   // 'invoice' | 'retention' | 'debitNote'
+    documentType,   // 'invoice' | 'retention' | 'debitNote' | 'creditNote' | 'purchaseSettlement' | 'waybill'
     companyId,
   } = request.data as {
     invoiceId?: string;

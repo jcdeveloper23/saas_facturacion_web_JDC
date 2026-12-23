@@ -3,8 +3,11 @@ import { getStorage } from 'firebase-admin/storage';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type DocumentType = 'invoice' | 'creditNote' | 'retention' | 'debitNote' | 'purchaseSettlement';
-type FileType = 'xml' | 'pdf';
+export type DocumentType = 'invoice' | 'creditNote' | 'retention' | 'debitNote' | 'purchaseSettlement' | 'waybill';
+
+/** Los tipos que acepta la callable (2026-12-23: `waybill`, la guía de remisión). */
+export const DOCUMENT_TYPES: readonly DocumentType[] = ['invoice', 'creditNote', 'retention', 'debitNote', 'purchaseSettlement', 'waybill'];
+export type FileType = 'xml' | 'pdf';
 
 interface DownloadDocumentRequest {
   documentType: DocumentType;
@@ -15,7 +18,7 @@ interface DownloadDocumentRequest {
 
 // ─── Storage path map ─────────────────────────────────────────────────────────
 
-function resolveStoragePath(
+export function resolveStoragePath(
   documentType: DocumentType,
   documentId: string,
   companyId: string,
@@ -30,6 +33,8 @@ function resolveStoragePath(
     retention:  { xml: `companies/${cid}/xml/ret-${id}-signed.xml`,    pdf: `companies/${cid}/pdf/ret-${id}.pdf` },
     debitNote:  { xml: `companies/${cid}/xml/dn-${id}-signed.xml`,     pdf: `companies/${cid}/pdf/dn-${id}.pdf` },
     purchaseSettlement: { xml: `companies/${cid}/xml/lc-${id}-signed.xml`, pdf: `companies/${cid}/pdf/lc-${id}.pdf` },
+    // Guía de remisión (colección `waybills`): on-waybill-emit y generate-waybill-pdf.
+    waybill:    { xml: `companies/${cid}/xml/gr-${id}-signed.xml`,     pdf: `companies/${cid}/pdf/gr-${id}.pdf` },
   };
 
   return paths[documentType][fileType];
@@ -47,10 +52,10 @@ export const downloadDocument = onCall(async (request) => {
     request.data as DownloadDocumentRequest;
 
   // 2. Input validation
-  if (!documentType || !['invoice', 'creditNote', 'retention', 'debitNote', 'purchaseSettlement'].includes(documentType)) {
-    throw new HttpsError('invalid-argument', 'documentType inválido. Debe ser: invoice | creditNote | retention | debitNote | purchaseSettlement.');
+  if (!documentType || !DOCUMENT_TYPES.includes(documentType)) {
+    throw new HttpsError('invalid-argument', `documentType inválido. Debe ser: ${DOCUMENT_TYPES.join(' | ')}.`);
   }
-  if (!documentId || typeof documentId !== 'string') {
+  if (!documentId || typeof documentId !== 'string' || documentId.includes('/')) {
     throw new HttpsError('invalid-argument', 'documentId es requerido.');
   }
   if (!companyId || typeof companyId !== 'string') {
