@@ -33,6 +33,7 @@ import {
 import { priceInvoiceLines, normalizeDiscountPct } from '../utils/invoice-discount';
 import { normalizePriceList, priceListDiscountProblem } from '../utils/invoice-price-list';
 import { invoiceDueDate, normalizeTimeUnit, paymentDeadlineProblem } from '../utils/invoice-due-date';
+import { paymentAmountsProblem } from '../utils/invoice-payment-amounts';
 
 // ─── Tipos del payload externo ────────────────────────────────────────────────
 
@@ -518,6 +519,8 @@ export const createAndEmitInvoice = onCall(
     const invoiceTs    = admin.firestore.Timestamp.fromDate(invoiceDate);
 
     // ── 7. Resolver métodos de pago ──────────────────────────────────────────
+    const valoresMal = paymentAmountsProblem(data.paymentMethods, total);
+    if (valoresMal) throw new HttpsError('invalid-argument', valoresMal);
     const paymentMethods = data.paymentMethods?.length
       ? data.paymentMethods.map(pm => ({
           code:     pm.code,
