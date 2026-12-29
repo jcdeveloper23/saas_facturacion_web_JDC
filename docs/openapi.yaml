@@ -700,9 +700,18 @@ components:
         skipped:
           type: boolean
           nullable: true
-          description: "true si ya existía un asiento de depreciación para ese mes o si no hay activos que depreciar."
+          description: "true si no hay activos pendientes de depreciar ese mes o no hay ejercicio abierto."
         message:
           type: string
+        assetsWithProblems:
+          type: array
+          description: "Activos que tocaba depreciar y no se pudo porque les faltan cuentas. Siguen pendientes."
+          items:
+            type: object
+            properties:
+              assetId: { type: string }
+              name: { type: string }
+              problem: { type: string }
 
     GenerateOpeningEntryRequest:
       type: object
@@ -2319,13 +2328,17 @@ paths:
         para un mes y año concretos. Usa la misma lógica que el scheduled
         `runMonthlyDepreciation`.
 
-        **Idempotente:** si ya existe un asiento de depreciación para ese mes y empresa,
-        devuelve `skipped: true` sin crear duplicados.
+        **Idempotente por activo:** un activo no se deprecia dos veces el mismo mes. Si no
+        queda ninguno pendiente devuelve `skipped: true`. Un activo registrado tarde se
+        deprecia con un asiento complementario del mismo mes. Un mes futuro se rechaza.
+
+        Todo va en una transacción: o quedan el asiento y los activos, o no queda nada.
 
         El caller debe pertenecer a la empresa (`callerCompanyId === companyId`).
 
         **Efectos secundarios:** crea `journal_entry` de tipo `depreciation`, actualiza
-        `accumulatedDepreciation`, `remainingValue` y `lastDepreciationMonthKey` en cada activo.
+        `accumulatedDepreciation`, `remainingValue`, `lastDepreciationMonthKey` y
+        `depreciatedMonths` en cada activo.
       security:
         - FirebaseIdToken: []
       requestBody:

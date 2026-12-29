@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
 import { processDepreciationForCompany } from './run-monthly-depreciation';
-import { depreciationMonthKey } from './utils/depreciation-logic';
+import { currentMonthKeyInEcuador, depreciationMonthKey } from './utils/depreciation-logic';
 import { requireCompanyRole } from '../utils/callable-auth';
 
 // ─── Depreciación Manual (HTTPS Callable) ─────────────────────────────────────
@@ -10,7 +10,8 @@ import { requireCompanyRole } from '../utils/callable-auth';
 // Usa la misma lógica que runMonthlyDepreciation (processDepreciationForCompany).
 //
 // Input:  { companyId: string; year: number; month: number }
-// Output: { success: boolean; assetsProcessed: number; entryId?: string; skipped?: boolean; message: string }
+// Output: { success: boolean; assetsProcessed: number; entryId?: string; skipped?: boolean; message: string;
+//           assetsWithProblems: { assetId, name, problem }[] }
 
 export const runDepreciationForMonth = onCall(async (request) => {
   // Verificar autenticación
@@ -42,6 +43,9 @@ export const runDepreciationForMonth = onCall(async (request) => {
   requireCompanyRole(request, companyId, ['admin', 'accountant']);
 
   const monthKey = depreciationMonthKey(year, month);
+  if (monthKey > currentMonthKeyInEcuador(new Date())) {
+    throw new HttpsError('invalid-argument', 'No se puede depreciar un mes que todavía no empieza.');
+  }
 
   logger.info('[runDepreciationForMonth] Iniciando depreciación manual:', { companyId, year, month, monthKey });
 
@@ -55,7 +59,8 @@ export const runDepreciationForMonth = onCall(async (request) => {
       assetsProcessed: result.assetsProcessed,
       entryId:         result.entryId,
       skipped:         result.skipped ?? false,
-      message:         result.message
+      message:         result.message,
+      assetsWithProblems: result.assetsWithProblems ?? []
     };
   } catch (err) {
     logger.error('[runDepreciationForMonth] Error:', { companyId, monthKey, err });

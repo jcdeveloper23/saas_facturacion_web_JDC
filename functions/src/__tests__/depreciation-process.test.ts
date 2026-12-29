@@ -1,0 +1,232 @@
+/**
+ * depreciation-process.test.ts — processDepreciationForCompany contra un
+ * Firestore en memoria: repetir un mes no duplica, un fallo no deja nada a
+ * medias y un activo registrado tarde recupera sus meses.
+ */
+
+// ─── Firestore en memoria (como en cash-voucher-callables.test.ts) ─────────────────────
+const store = new Map<string, Record<string, any>>();
+const mockDelete = Symbol('delete');
+let autoId = 0;
+let failCommit = false;
+
+class MockTimestamp {
+  constructor(private d: Date) {}
+  toDate() { return this.d; }
+  static fromDate(d: Date) { return new MockTimestamp(d); }
+  static now() { return new MockTimestamp(new Date('2026-12-29T20:00:00Z')); }
+}
+
+function snap(path: string) {
+  const data = store.get(path);
+  return {
+    id: path.split('/').pop()!,
+    ref: docRef(path),
+    exists: data !== undefined,
+    data: () => (data ? { ...data } : undefined),
+    get: (f: string) => data?.[f],
+  };
+}
+
+function docRef(path: string): any {
+  return { path, id: path.split('/').pop()!, get: async () => snap(path) };
+}
+
+function query(col: string, filters: Array<[string, string, any]>, lim?: number): any {
+  const run = () => {
+    const docs = [...store.keys()]
+      .filter((p) => p.startsWith(`${col}/`) && p.split('/').length === col.split('/').length + 1)
+      .map((p) => snap(p))
+      .filter((s) => filters.every(([f, op, v]) => (op === 'in' ? v.includes(s.get(f)) : s.get(f) === v)));
+    const out = lim ? docs.slice(0, lim) : docs;
+    return { empty: out.length === 0, docs: out };
+  };
+  return {
+    isQuery: true,
+    where: (f: string, op: string, v: any) => query(col, [...filters, [f, op, v]], lim),
+    limit: (n: number) => query(col, filters, n),
+    get: async () => run(),
+    run,
+  };
+}
+
+function collectionRef(col: string): any {
+  return { ...query(col, []), doc: (id?: string) => docRef(`${col}/${id ?? `auto${++autoId}`}`) };
+}
+
+function applyWrite(path: string, data: Record<string, any>, merge: boolean) {
+  const base = merge ? { ...(store.get(path) ?? {}) } : {};
+  for (const [k, v] of Object.entries(data)) {
+    if (v === mockDelete) delete base[k]; else base[k] = v;
+  }
+  store.set(path, base);
+}
+
+const mockDb = {
+  doc: (p: string) => docRef(p),
+  collection: (p: string) => collectionRef(p),
+  runTransaction: async (fn: (tx: any) => Promise<any>) => {
+    const writes: Array<() => void> = [];
+    const tx = {
+      get: async (r: any) => {
+        if (writes.length) throw new Error('Firestore: lecturas después de escrituras en la transacción');
+        return r.isQuery ? r.run() : snap(r.path);
+      },
+      set: (r: any, data: any, opts?: { merge?: boolean }) => { writes.push(() => applyWrite(r.path, data, !!opts?.merge)); },
+      update: (r: any, data: any) => {
+        if (!store.has(r.path)) throw new Error(`update de un documento que no existe: ${r.path}`);
+        writes.push(() => applyWrite(r.path, data, true));
+      },
+    };
+    const result = await fn(tx);
+    if (failCommit) throw new Error('commit falló');
+    writes.forEach((w) => w());
+    return result;
+  },
+};
+
+jest.mock('firebase-admin', () => ({
+  firestore: Object.assign(() => mockDb, {
+    FieldValue: { delete: () => mockDelete },
+    Timestamp: MockTimestamp,
+  }),
+}));
+
+import { processDepreciationForCompany } from '../accounting/run-monthly-depreciation';
+import { depreciationMonthKey } from '../accounting/utils/depreciation-logic';
+
+const C = 'companies/c1';
+const run = (year: number, month: number) => processDepreciationForCompany('c1', year, month, depreciationMonthKey(year, month));
+const asset = (id: string) => store.get(`${C}/fixed_assets/${id}`)!;
+const entries = () => [...store.entries()].filter(([p]) => p.startsWith(`${C}/journal_entries/`)).map(([, d]) => d);
+
+function addAsset(id: string, over: Record<string, any> = {}) {
+  const cost = over.acquisitionCost ?? 1200;
+  store.set(`${C}/fixed_assets/${id}`, {
+    name: `Activo ${id}`, isActive: true, acquisitionCost: cost, residualValue: 0, usefulLifeMonths: 12,
+    accumulatedDepreciation: 0, remainingValue: cost,
+    acquisitionDate: MockTimestamp.fromDate(new Date('2026-09-15T17:00:00Z')),
+    expenseAccountCode: '5.2.01.012', expenseAccountName: 'Gasto depreciación',
+    accDepreciationAccountCode: '1.2.01.099', accDepreciationAccountName: 'Dep. acumulada',
+    ...over,
+  });
+}
+
+beforeEach(() => {
+  store.clear(); autoId = 0; failCommit = false;
+  store.set(`${C}/accounting_periods/y2026`, { year: 2026, status: 'open' });
+  store.set(`${C}/counters/journal_entries`, { journal_2026: 41 });
+});
+
+describe('processDepreciationForCompany', () => {
+  it('crea el asiento cuadrado, actualiza el activo y el contador', async () => {
+    addAsset('a');
+    const r = await run(2026, 11);
+    expect(r).toMatchObject({ assetsProcessed: 1 });
+    expect(entries()).toHaveLength(1);
+    expect(entries()[0]).toMatchObject({
+      number: 42, type: 'depreciation', status: 'posted', monthKey: '2026-11', periodId: 'y2026', periodYear: 2026,
+      totalDebit: 100, totalCredit: 100, isBalanced: true,
+      accountCodes: ['5.2.01.012', '1.2.01.099'],
+      depreciationItems: [{ assetId: 'a', name: 'Activo a', amount: 100 }],
+    });
+    expect(entries()[0].date.toDate().toISOString()).toBe('2026-11-30T17:00:00.000Z');
+    expect(asset('a')).toMatchObject({
+      accumulatedDepreciation: 100, remainingValue: 1100, lastDepreciationMonthKey: '2026-11', depreciatedMonths: ['2026-11'],
+    });
+    expect(store.get(`${C}/counters/journal_entries`)).toEqual({ journal_2026: 42 });
+  });
+
+  it('repetir el mes no duplica nada', async () => {
+    addAsset('a');
+    await run(2026, 11);
+    const before = JSON.stringify([...store.entries()]);
+    expect(await run(2026, 11)).toMatchObject({ assetsProcessed: 0, skipped: true });
+    expect(JSON.stringify([...store.entries()])).toBe(before);
+  });
+
+  it('si la escritura falla no queda nada, y al repetir se procesa', async () => {
+    addAsset('a');
+    const before = JSON.stringify([...store.entries()]);
+    failCommit = true;
+    await expect(run(2026, 11)).rejects.toThrow('commit falló');
+    expect(JSON.stringify([...store.entries()])).toBe(before);
+    failCommit = false;
+    expect(await run(2026, 11)).toMatchObject({ assetsProcessed: 1 });
+    expect(entries()).toHaveLength(1);
+  });
+
+  it('un activo registrado tarde entra con un asiento complementario, solo por él', async () => {
+    addAsset('a');
+    await run(2026, 11);
+    addAsset('tarde', { acquisitionCost: 600 });
+    expect(await run(2026, 11)).toMatchObject({ assetsProcessed: 1 });
+    expect(entries()).toHaveLength(2);
+    expect(entries()[1]).toMatchObject({ description: 'Depreciación mensual 2026-11 (complementaria)', totalDebit: 50,
+      depreciationItems: [{ assetId: 'tarde', amount: 50 }] });
+    expect(asset('a').accumulatedDepreciation).toBe(100);
+  });
+
+  it('recupera un mes anterior aunque el último ya esté hecho, sin mover el último', async () => {
+    addAsset('a');
+    await run(2026, 12);
+    await run(2026, 10);
+    await run(2026, 11);
+    expect(asset('a')).toMatchObject({ accumulatedDepreciation: 300, lastDepreciationMonthKey: '2026-12',
+      depreciatedMonths: ['2026-10', '2026-11', '2026-12'] });
+    expect(await run(2026, 10)).toMatchObject({ skipped: true });
+  });
+
+  it('empieza el mes siguiente al de compra, en hora de Ecuador', async () => {
+    // 1 de noviembre 02:00 UTC = 31 de octubre en Ecuador.
+    addAsset('octubre', { acquisitionDate: MockTimestamp.fromDate(new Date('2026-11-01T02:00:00Z')) });
+    addAsset('noviembre', { acquisitionDate: MockTimestamp.fromDate(new Date('2026-11-01T17:00:00Z')) });
+    await run(2026, 11);
+    expect(entries()[0].depreciationItems.map((i: any) => i.assetId)).toEqual(['octubre']);
+  });
+
+  it('un activo que ya venía depreciado no repite esos meses', async () => {
+    addAsset('usado', { accumulatedDepreciation: 200, remainingValue: 1000, depreciatedThroughMonthKey: '2026-11' });
+    expect(await run(2026, 11)).toMatchObject({ skipped: true });
+    await run(2026, 12);
+    expect(asset('usado')).toMatchObject({ accumulatedDepreciation: 300, remainingValue: 900, depreciatedThroughMonthKey: '2026-11' });
+  });
+
+  it('un activo con el formato anterior (solo el último mes) no se deprecia dos veces', async () => {
+    addAsset('viejo', { accumulatedDepreciation: 200, remainingValue: 1000, lastDepreciationMonthKey: '2026-11' });
+    expect(await run(2026, 10)).toMatchObject({ skipped: true });
+    await run(2026, 12);
+    expect(await run(2026, 10)).toMatchObject({ skipped: true });
+    expect(asset('viejo').accumulatedDepreciation).toBe(300);
+  });
+
+  it('los centavos del redondeo van en la última cuota y se detiene en el valor residual', async () => {
+    addAsset('a', { acquisitionCost: 110, residualValue: 10, usefulLifeMonths: 3,
+      acquisitionDate: MockTimestamp.fromDate(new Date('2026-01-10T17:00:00Z')) });
+    for (let m = 2; m <= 6; m++) await run(2026, m);
+    expect(entries().map((e) => e.totalDebit)).toEqual([33.33, 33.33, 33.34]);
+    expect(asset('a')).toMatchObject({ accumulatedDepreciation: 100, remainingValue: 10 });
+  });
+
+  it('sin ejercicio abierto no escribe nada', async () => {
+    addAsset('a');
+    store.set(`${C}/accounting_periods/y2026`, { year: 2026, status: 'closed' });
+    expect(await run(2026, 11)).toMatchObject({ skipped: true, message: 'Sin período contable abierto para 2026' });
+    expect(entries()).toHaveLength(0);
+    expect(asset('a').accumulatedDepreciation).toBe(0);
+  });
+
+  it('un activo sin cuentas se avisa y no frena a los demás; dado de baja, no cuenta', async () => {
+    addAsset('a');
+    addAsset('sinCuenta', { expenseAccountCode: '' });
+    addAsset('baja', { isActive: false });
+    const r = await run(2026, 11);
+    expect(r.assetsProcessed).toBe(1);
+    expect(r.assetsWithProblems).toEqual([
+      { assetId: 'sinCuenta', name: 'Activo sinCuenta', problem: 'Falta la cuenta de gasto de depreciación' }]);
+    expect(asset('sinCuenta').accumulatedDepreciation).toBe(0);
+    // Al completar la cuenta, ese mes se recupera.
+    store.set(`${C}/fixed_assets/sinCuenta`, { ...asset('sinCuenta'), expenseAccountCode: '5.2.01.012' });
+    expect(await run(2026, 11)).toMatchObject({ assetsProcessed: 1 });
+  });
+});

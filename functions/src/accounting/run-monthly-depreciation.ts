@@ -2,7 +2,8 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import * as admin from 'firebase-admin';
 import { logger } from 'firebase-functions/v2';
 import {
-  buildDepreciationLines, depreciationEntryDate, mapWithConcurrency, previousMonthInEcuador
+  FixedAssetData, buildDepreciationLines, depreciationEntryDate, depreciationPatch, mapWithConcurrency,
+  missingAccounts, monthlyDepreciationFor, previousMonthInEcuador
 } from './utils/depreciation-logic';
 
 // ─── Depreciación Mensual Automática ─────────────────────────────────────────
@@ -10,47 +11,15 @@ import {
 // Trigger: Cloud Scheduler — día 1 de cada mes a las 06:00 hora Ecuador.
 // Procesa el mes anterior para evitar trabajar sobre el mes en curso.
 //
-// Por cada empresa activa:
-//   1. Verifica idempotencia (no repetir si ya existe asiento de depreciación del mes)
-//   2. Obtiene activos fijos activos con valor por depreciar
-//   3. Calcula depreciación lineal mensual por activo
-//   4. Consolida líneas por cuenta contable y centro de costo
-//   5. Crea el journal_entry con status 'posted', fechado el último día del mes
-//      a las 12:00 de Ecuador
-//   6. Actualiza cada activo con FieldValue.increment (atómico)
-
-interface FixedAsset {
-  id?: string;
-  name: string;
-  acquisitionDate: admin.firestore.Timestamp;
-  acquisitionCost: number;
-  residualValue: number;
-  usefulLifeMonths: number;
-  depreciationMethod: 'straight-line';
-  assetAccountCode: string;
-  assetAccountName: string;
-  accDepreciationAccountCode: string;
-  accDepreciationAccountName: string;
-  expenseAccountCode: string;
-  expenseAccountName: string;
-  costCenterId?: string | null;
-  costCenterName?: string | null;
-  isActive: boolean;
-  accumulatedDepreciation: number;
-  remainingValue: number;
-  lastDepreciationMonthKey?: string; // formato 'YYYY-MM'
-}
-
-interface JournalEntryLine {
-  id: string;
-  accountCode: string;
-  accountName: string;
-  debit: number;
-  credit: number;
-  costCenterId: string | null;
-  costCenterName: string | null;
-  description: string;
-}
+// Por cada empresa, en UNA transacción (o queda todo, o no queda nada):
+//   1. Lee los activos fijos activos y elige los que tienen ese mes pendiente.
+//      La repetición se evita activo por activo, no por asiento: así un activo
+//      registrado tarde se deprecia con un asiento complementario del mes.
+//   2. Calcula la cuota lineal de cada uno
+//   3. Consolida líneas por cuenta contable y centro de costo
+//   4. Crea el journal_entry con status 'posted', fechado el último día del mes
+//      a las 12:00 de Ecuador, con el detalle por activo (`depreciationItems`)
+//   5. Actualiza cada activo y el contador de asientos
 
 function round2(n: number): number { return Math.round(n * 100) / 100; }
 
@@ -61,6 +30,8 @@ export interface DepreciationResult {
   entryId?: string;
   skipped?: boolean;
   message: string;
+  /** Activos que tocaba depreciar y no se pudo: les faltan cuentas. Siguen pendientes. */
+  assetsWithProblems?: Array<{ assetId: string; name: string; problem: string }>;
 }
 
 export async function processDepreciationForCompany(
@@ -69,169 +40,113 @@ export async function processDepreciationForCompany(
   month: number,
   monthKey: string
 ): Promise<DepreciationResult> {
-  const db  = admin.firestore();
-  const now = admin.firestore.Timestamp.now();
-
+  const db     = admin.firestore();
   const prefix = `[depreciation][${companyId}][${monthKey}]`;
 
-  // a) Idempotencia: buscar si ya existe un journal_entry de depreciación para este mes
-  const existingSnap = await db
-    .collection(`companies/${companyId}/journal_entries`)
-    .where('type',     '==', 'depreciation')
-    .where('monthKey', '==', monthKey)
-    .limit(1)
-    .get();
+  const assetsQuery  = db.collection(`companies/${companyId}/fixed_assets`).where('isActive', '==', true);
+  const periodQuery  = db.collection(`companies/${companyId}/accounting_periods`)
+    .where('year', '==', year).where('status', '==', 'open').limit(1);
+  const entriesQuery = db.collection(`companies/${companyId}/journal_entries`)
+    .where('type', '==', 'depreciation').where('monthKey', '==', monthKey).limit(1);
+  const counterRef   = db.doc(`companies/${companyId}/counters/journal_entries`);
+  const entryRef     = db.collection(`companies/${companyId}/journal_entries`).doc();
 
-  if (!existingSnap.empty) {
-    logger.info(`${prefix} Ya existe asiento de depreciación — omitiendo.`);
-    return { assetsProcessed: 0, entryId: existingSnap.docs[0].id, skipped: true, message: `Ya procesado para ${monthKey}` };
-  }
+  const result = await db.runTransaction(async (tx): Promise<DepreciationResult> => {
+    // Lecturas. Los activos se leen DENTRO de la transacción: dos ejecuciones a
+    // la vez no pueden depreciar el mismo mes dos veces.
+    const assetsSnap = await tx.get(assetsQuery);
 
-  // b) Obtener activos fijos activos
-  const assetsSnap = await db
-    .collection(`companies/${companyId}/fixed_assets`)
-    .where('isActive', '==', true)
-    .get();
+    const items: Array<{ ref: admin.firestore.DocumentReference; id: string; asset: FixedAssetData; actualDep: number }> = [];
+    const problems: NonNullable<DepreciationResult['assetsWithProblems']> = [];
+    for (const doc of assetsSnap.docs) {
+      const asset = doc.data() as FixedAssetData;
+      const actualDep = monthlyDepreciationFor(asset, monthKey);
+      if (actualDep <= 0) continue;
+      const missing = missingAccounts(asset);
+      if (missing.length) {
+        problems.push({ assetId: doc.id, name: asset.name ?? '', problem: `Falta la cuenta de ${missing.join(' y de ')}` });
+        continue;
+      }
+      items.push({ ref: doc.ref, id: doc.id, asset, actualDep });
+    }
+    const withProblems = problems.length ? { assetsWithProblems: problems } : {};
 
-  logger.info(`${prefix} Activos activos encontrados:`, assetsSnap.docs.length);
-
-  // c) Filtrar activos que corresponde depreciar este mes
-  const processingMonthStart = new admin.firestore.Timestamp(
-    Math.floor(new Date(year, month - 1, 1).getTime() / 1000),
-    0
-  );
-
-  const assetsToDepreciate: Array<{ doc: admin.firestore.QueryDocumentSnapshot; asset: FixedAsset; actualDep: number }> = [];
-
-  for (const doc of assetsSnap.docs) {
-    const asset = { id: doc.id, ...doc.data() } as FixedAsset;
-
-    // Verificar que queda valor por depreciar
-    const depreciableRemaining = round2((asset.remainingValue ?? 0) - (asset.residualValue ?? 0));
-    if (depreciableRemaining <= 0) continue;
-
-    // Verificar que no fue procesado este mes ya
-    if (asset.lastDepreciationMonthKey === monthKey) continue;
-
-    // Verificar que la fecha de adquisición <= inicio del mes procesado
-    if (asset.acquisitionDate && asset.acquisitionDate.seconds > processingMonthStart.seconds) continue;
-
-    // d) Calcular depreciación del mes
-    const usefulLifeMonths = asset.usefulLifeMonths && asset.usefulLifeMonths > 0 ? asset.usefulLifeMonths : 1;
-    const monthlyDep = round2((asset.acquisitionCost - asset.residualValue) / usefulLifeMonths);
-    const actualDep  = round2(Math.min(monthlyDep, depreciableRemaining));
-
-    if (actualDep <= 0) continue;
-
-    assetsToDepreciate.push({ doc, asset, actualDep });
-  }
-
-  logger.info(`${prefix} Activos a depreciar:`, assetsToDepreciate.length);
-
-  // e) Si no hay activos que depreciar: return early
-  if (assetsToDepreciate.length === 0) {
-    logger.info(`${prefix} Sin activos que depreciar este mes.`);
-    return { assetsProcessed: 0, skipped: true, message: 'Sin activos que depreciar' };
-  }
-
-  // f) Buscar período contable abierto para el año de procesamiento
-  const periodsSnap = await db
-    .collection(`companies/${companyId}/accounting_periods`)
-    .where('year',   '==', year)
-    .where('status', '==', 'open')
-    .limit(1)
-    .get();
-
-  if (periodsSnap.empty) {
-    // Se omite la empresa como siempre, pero deja rastro buscable en Cloud Logging
-    // (jsonPayload.event = 'depreciation_skipped_no_open_period').
-    logger.warn(`${prefix} No hay período contable abierto para el año ${year} — omitiendo empresa.`, {
-      event:     'depreciation_skipped_no_open_period',
-      companyId,
-      year,
-      month,
-      monthKey,
-      assetsPending: assetsToDepreciate.length
-    });
-    return { assetsProcessed: 0, skipped: true, message: `Sin período contable abierto para ${year}` };
-  }
-
-  const periodDoc = periodsSnap.docs[0];
-
-  // g) Consolidar líneas por (cuenta, centro de costo) — ver buildDepreciationLines
-  const description = `Depreciación mensual ${monthKey}`;
-  const entryLines: JournalEntryLine[] = buildDepreciationLines(assetsToDepreciate, description);
-
-  const totalDebit  = round2(entryLines.reduce((s, l) => s + l.debit,  0));
-  const totalCredit = round2(entryLines.reduce((s, l) => s + l.credit, 0));
-  const isBalanced  = Math.abs(totalDebit - totalCredit) < 0.01;
-
-  if (!isBalanced) {
-    logger.error(`${prefix} Asiento descuadrado:`, { totalDebit, totalCredit });
-  }
-
-  // h) Obtener siguiente número de asiento (atomic con runTransaction)
-  const counterKey = `journal_${year}`;
-  const counterRef = db.doc(`companies/${companyId}/counters/journal_entries`);
-  let entryNumber  = 1;
-
-  await db.runTransaction(async tx => {
-    const snap    = await tx.get(counterRef);
-    const current = (snap.data()?.[counterKey] as number) ?? 0;
-    entryNumber   = current + 1;
-    tx.set(counterRef, { [counterKey]: entryNumber }, { merge: true });
-  });
-
-  // i) Crear el journal_entry
-  // Último día del mes depreciado a las 12:00 de Ecuador (ver depreciationEntryDate):
-  // cae en el mismo mes/año que monthKey y periodYear.
-  const entryDate = admin.firestore.Timestamp.fromDate(depreciationEntryDate(year, month));
-
-  const entryRef = db.collection(`companies/${companyId}/journal_entries`).doc();
-  await entryRef.set({
-    number:      entryNumber,
-    date:        entryDate,
-    description,
-    periodId:    periodDoc.id,
-    periodYear:  year,
-    type:        'depreciation',
-    status:      'posted',
-    monthKey,
-    lines:       entryLines,
-    totalDebit,
-    totalCredit,
-    isBalanced,
-    createdBy:   'system',
-    createdAt:   now,
-    updatedAt:   now
-  });
-
-  logger.info(`${prefix} Asiento de depreciación creado:`, entryRef.id, '| balanceado:', isBalanced, '| número:', entryNumber);
-
-  // j) Actualizar cada activo con writeBatch (chunks de 400 para no superar límite de 500)
-  const BATCH_SIZE = 400;
-  for (let i = 0; i < assetsToDepreciate.length; i += BATCH_SIZE) {
-    const chunk = assetsToDepreciate.slice(i, i + BATCH_SIZE);
-    const batch = db.batch();
-
-    for (const { doc, actualDep } of chunk) {
-      batch.update(doc.ref, {
-        accumulatedDepreciation: admin.firestore.FieldValue.increment(actualDep),
-        remainingValue:          admin.firestore.FieldValue.increment(-actualDep),
-        lastDepreciationMonthKey: monthKey,
-        updatedAt:               now
-      });
+    if (items.length === 0) {
+      const message = problems.length ? 'Hay activos sin cuentas contables: complétalas para depreciarlos'
+        : 'Sin activos que depreciar';
+      return { assetsProcessed: 0, skipped: true, message, ...withProblems };
     }
 
-    await batch.commit();
-    logger.info(`${prefix} Batch de activos actualizado (chunk ${Math.floor(i / BATCH_SIZE) + 1}):`, chunk.length, 'activos');
-  }
+    const periodsSnap = await tx.get(periodQuery);
+    if (periodsSnap.empty) {
+      // Se omite la empresa como siempre, pero deja rastro buscable en Cloud Logging
+      // (jsonPayload.event = 'depreciation_skipped_no_open_period').
+      logger.warn(`${prefix} No hay período contable abierto para el año ${year} — omitiendo empresa.`, {
+        event: 'depreciation_skipped_no_open_period',
+        companyId, year, month, monthKey,
+        assetsPending: items.length
+      });
+      return { assetsProcessed: 0, skipped: true, message: `Sin período contable abierto para ${year}`, ...withProblems };
+    }
 
-  return {
-    assetsProcessed: assetsToDepreciate.length,
-    entryId:         entryRef.id,
-    message:         `Depreciación procesada: ${assetsToDepreciate.length} activos, asiento ${entryNumber}`
-  };
+    const previousSnap = await tx.get(entriesQuery);
+    const counterSnap  = await tx.get(counterRef);
+
+    // Asiento
+    const complementary = !previousSnap.empty;
+    const description   = `Depreciación mensual ${monthKey}${complementary ? ' (complementaria)' : ''}`;
+    const lines         = buildDepreciationLines(items, description);
+    const totalDebit    = round2(lines.reduce((s, l) => s + l.debit,  0));
+    const totalCredit   = round2(lines.reduce((s, l) => s + l.credit, 0));
+    if (Math.abs(totalDebit - totalCredit) >= 0.005) {
+      throw new Error(`Asiento de depreciación descuadrado: debe ${totalDebit}, haber ${totalCredit}`);
+    }
+
+    const counterKey  = `journal_${year}`;
+    const entryNumber = ((counterSnap.data()?.[counterKey] as number) ?? 0) + 1;
+    const now         = admin.firestore.Timestamp.now();
+
+    // Escrituras
+    tx.set(counterRef, { [counterKey]: entryNumber }, { merge: true });
+    tx.set(entryRef, {
+      number:      entryNumber,
+      // Último día del mes depreciado a las 12:00 de Ecuador (ver depreciationEntryDate):
+      // cae en el mismo mes/año que monthKey y periodYear.
+      date:        admin.firestore.Timestamp.fromDate(depreciationEntryDate(year, month)),
+      description,
+      periodId:    periodsSnap.docs[0].id,
+      periodYear:  year,
+      type:        'depreciation',
+      status:      'posted',
+      monthKey,
+      lines,
+      // El libro mayor busca los asientos de una cuenta por este campo.
+      accountCodes: [...new Set(lines.map((l) => l.accountCode))],
+      // Cuánto aportó cada activo: sin esto no se podría deshacer el mes.
+      depreciationItems: items.map((i) => ({ assetId: i.id, name: i.asset.name ?? '', amount: i.actualDep })),
+      totalDebit,
+      totalCredit,
+      isBalanced:  true,
+      createdBy:   'system',
+      createdAt:   now,
+      updatedAt:   now
+    });
+    for (const { ref, asset, actualDep } of items) {
+      tx.update(ref, { ...depreciationPatch(asset, monthKey, actualDep), updatedAt: now });
+    }
+
+    return {
+      assetsProcessed: items.length,
+      entryId:         entryRef.id,
+      message:         `Depreciación procesada: ${items.length} activos, asiento ${entryNumber}`,
+      ...withProblems
+    };
+  });
+
+  if (result.assetsWithProblems) {
+    logger.warn(`${prefix} Activos sin cuentas contables:`, result.assetsWithProblems);
+  }
+  return result;
 }
 
 // ─── Cloud Function programada ─────────────────────────────────────────────────

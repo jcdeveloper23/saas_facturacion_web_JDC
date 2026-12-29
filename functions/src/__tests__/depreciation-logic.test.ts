@@ -134,6 +134,9 @@ jest.mock('../accounting/run-monthly-depreciation', () => ({
 import { runDepreciationForMonth } from '../accounting/run-depreciation-for-month';
 
 describe('runDepreciationForMonth: permisos', () => {
+  beforeAll(() => { jest.useFakeTimers().setSystemTime(new Date('2026-12-29T17:00:00Z')); });
+  afterAll(() => { jest.useRealTimers(); });
+
   const data = { companyId: 'c1', year: 2026, month: 11 };
   const call = (token: Record<string, any> | null) =>
     (runDepreciationForMonth as any).run({ data, auth: token ? { uid: 'u', token } : undefined });
@@ -158,5 +161,12 @@ describe('runDepreciationForMonth: permisos', () => {
     const r = await call({ role, companyId: 'c1' });
     expect(r).toMatchObject({ success: true, assetsProcessed: 2, entryId: 'e1' });
     expect(mockProcess).toHaveBeenCalledWith('c1', 2026, 11, '2026-11');
+  });
+  it('un mes futuro se rechaza; el mes en curso, no', async () => {
+    const run = (year: number, month: number) => (runDepreciationForMonth as any)
+      .run({ data: { companyId: 'c1', year, month }, auth: { uid: 'u', token: { role: 'admin', companyId: 'c1' } } });
+    await expect(run(2027, 1)).rejects.toMatchObject({ code: 'invalid-argument' });
+    expect(mockProcess).not.toHaveBeenCalled();
+    await expect(run(2026, 12)).resolves.toMatchObject({ success: true, assetsWithProblems: [] });
   });
 });

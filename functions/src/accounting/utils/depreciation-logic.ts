@@ -5,6 +5,7 @@
 // runDepreciationForMonth (callable) a través de processDepreciationForCompany.
 
 import { ecuadorNoon } from '../../utils/sri-xml-import';
+import { ecuadorDay } from '../advances/advance-logic';
 
 export interface DepreciableAsset {
   expenseAccountCode: string;
@@ -58,6 +59,91 @@ export function previousMonthInEcuador(now: Date): { year: number; month: number
   return { year, month, monthKey: depreciationMonthKey(year, month) };
 }
 
+/** El mes en curso en Ecuador, 'YYYY-MM'. */
+export function currentMonthKeyInEcuador(now: Date): string {
+  return ecuadorDay(now).slice(0, 7);
+}
+
+// ─── Qué le toca a cada activo ────────────────────────────────────────────────
+
+export interface FixedAssetData extends DepreciableAsset {
+  name?: string;
+  acquisitionDate?: { toDate(): Date } | null;
+  acquisitionCost?: number;
+  residualValue?: number;
+  usefulLifeMonths?: number;
+  accumulatedDepreciation?: number;
+  remainingValue?: number;
+  isActive?: boolean;
+  /** El mes más reciente ya depreciado, 'YYYY-MM'. */
+  lastDepreciationMonthKey?: string;
+  /** Cada mes ya depreciado por el sistema. */
+  depreciatedMonths?: string[];
+  /**
+   * Hasta este mes, incluido, el activo ya venía depreciado: la depreciación
+   * acumulada con la que se registró un activo en uso. No se vuelve a depreciar.
+   */
+  depreciatedThroughMonthKey?: string | null;
+}
+
+/**
+ * Hasta qué mes se da por depreciado sin mirar `depreciatedMonths`. Un activo
+ * de antes de esa lista solo guarda el último mes: todo lo anterior se da por
+ * hecho, para no depreciarlo dos veces.
+ */
+export function depreciatedThrough(a: FixedAssetData): string {
+  if (a.depreciatedThroughMonthKey) return a.depreciatedThroughMonthKey;
+  return a.depreciatedMonths ? '' : (a.lastDepreciationMonthKey ?? '');
+}
+
+/**
+ * ¿Ya se depreció ese mes? Se mira mes por mes y no solo el último: un activo
+ * registrado tarde puede tener hecho diciembre y pendiente noviembre.
+ */
+export function isMonthDepreciated(a: FixedAssetData, monthKey: string): boolean {
+  return (a.depreciatedMonths ?? []).includes(monthKey) || monthKey <= depreciatedThrough(a);
+}
+
+/** Lo que se deprecia del activo ese mes (0 = nada). Empieza el mes siguiente al de compra. */
+export function monthlyDepreciationFor(a: FixedAssetData, monthKey: string): number {
+  if (a.isActive !== true || isMonthDepreciated(a, monthKey)) return 0;
+  if (a.acquisitionDate && ecuadorDay(a.acquisitionDate.toDate()).slice(0, 7) >= monthKey) return 0;
+
+  const residual = a.residualValue ?? 0;
+  const pending = round2((a.remainingValue ?? 0) - residual);
+  if (!(pending > 0)) return 0;
+
+  const life = a.usefulLifeMonths && a.usefulLifeMonths > 0 ? a.usefulLifeMonths : 1;
+  const monthly = round2(((a.acquisitionCost ?? 0) - residual) / life);
+  if (!(monthly > 0)) return 0;
+
+  // El redondeo de la cuota deja unos centavos al final (100 / 3 = 33,33 × 3 = 99,99):
+  // van en la última cuota, no en un mes más.
+  const left = round2(pending - monthly);
+  return left < monthly && left <= life * 0.005 ? pending : monthly;
+}
+
+/** Cuentas que le faltan al activo para poder contabilizarlo. */
+export function missingAccounts(a: FixedAssetData): string[] {
+  const out: string[] = [];
+  if (!a.expenseAccountCode) out.push('gasto de depreciación');
+  if (!a.accDepreciationAccountCode) out.push('depreciación acumulada');
+  return out;
+}
+
+/** Cómo queda el activo después de depreciar `amount` en `monthKey`. */
+export function depreciationPatch(a: FixedAssetData, monthKey: string, amount: number) {
+  const through = depreciatedThrough(a);
+  const last = a.lastDepreciationMonthKey ?? '';
+  return {
+    accumulatedDepreciation:  round2((a.accumulatedDepreciation ?? 0) + amount),
+    remainingValue:           round2((a.remainingValue ?? 0) - amount),
+    lastDepreciationMonthKey: monthKey > last ? monthKey : last,
+    depreciatedMonths:        [...(a.depreciatedMonths ?? []), monthKey].sort(),
+    ...(through ? { depreciatedThroughMonthKey: through } : {}),
+  };
+}
+
 /**
  * Líneas del asiento de depreciación, agrupadas por (cuenta, centro de costo):
  *   - Débito: gasto de depreciación, una línea por (cuenta de gasto, centro).
@@ -84,7 +170,7 @@ export function buildDepreciationLines(
     if (existing) {
       existing.amount = round2(existing.amount + amount);
     } else {
-      map.set(key, { accountCode, accountName, costCenterId, costCenterName: asset.costCenterName ?? null, amount });
+      map.set(key, { accountCode, accountName: accountName || accountCode, costCenterId, costCenterName: asset.costCenterName ?? null, amount });
     }
   };
 
