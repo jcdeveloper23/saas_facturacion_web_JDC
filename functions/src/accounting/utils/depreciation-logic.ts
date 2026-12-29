@@ -181,6 +181,78 @@ export function depreciationPatch(a: FixedAssetData, monthKey: string, amount: n
   };
 }
 
+/** Cómo queda el activo al deshacer un mes: vuelve a estar pendiente. */
+export function undoDepreciationPatch(a: FixedAssetData, monthKey: string, amount: number) {
+  const months = (a.depreciatedMonths ?? []).filter((m) => m !== monthKey);
+  return {
+    accumulatedDepreciation:  round2((a.accumulatedDepreciation ?? 0) - amount),
+    remainingValue:           round2((a.remainingValue ?? 0) + amount),
+    depreciatedMonths:        months,
+    lastDepreciationMonthKey: months.length ? [...months].sort()[months.length - 1] : '',
+  };
+}
+
+// ─── Baja o venta ─────────────────────────────────────────────────────────────
+
+export interface DisposalAccount { code: string; name: string }
+export interface DisposalAmounts { cost: number; accumulated: number; bookValue: number; proceeds: number; result: number }
+
+/** Resultado = lo recibido menos el valor en libros (positivo, utilidad). */
+export function disposalAmounts(a: FixedAssetData, proceeds: number): DisposalAmounts {
+  const cost = round2(a.acquisitionCost ?? 0);
+  const accumulated = round2(a.accumulatedDepreciation ?? 0);
+  const bookValue = round2(cost - accumulated);
+  return { cost, accumulated, bookValue, proceeds: round2(proceeds), result: round2(proceeds - bookValue) };
+}
+
+/**
+ * El asiento de la baja: sale el costo y su depreciación acumulada, entra lo
+ * recibido y la diferencia va a utilidad o pérdida.
+ */
+export function buildDisposalLines(
+  a: FixedAssetData & { assetAccountCode?: string; assetAccountName?: string },
+  m: DisposalAmounts, proceedsAccount: DisposalAccount | null, resultAccount: DisposalAccount | null, description: string,
+) {
+  const line = (acc: DisposalAccount, debit: number, credit: number, withCenter = false) => ({
+    accountCode: acc.code, accountName: acc.name || acc.code, debit, credit, description,
+    costCenterId: withCenter ? (a.costCenterId ?? null) : null,
+    costCenterName: withCenter ? (a.costCenterName ?? null) : null,
+  });
+  const lines = [];
+  if (m.accumulated > 0) lines.push(line({ code: a.accDepreciationAccountCode, name: a.accDepreciationAccountName }, m.accumulated, 0));
+  if (m.proceeds > 0) lines.push(line(proceedsAccount!, m.proceeds, 0));
+  if (m.result < 0) lines.push(line(resultAccount!, -m.result, 0, true));
+  lines.push(line({ code: a.assetAccountCode ?? '', name: a.assetAccountName ?? '' }, 0, m.cost));
+  if (m.result > 0) lines.push(line(resultAccount!, 0, m.result, true));
+  return lines;
+}
+
+/**
+ * Por qué no se puede dar de baja con esa fecha, o null. `isOpenYear`: si el
+ * ejercicio admite asientos; lo pendiente de uno cerrado ya no se puede hacer.
+ */
+export function disposalProblem(a: FixedAssetData, date: Date, isOpenYear: (year: number) => boolean): string | null {
+  const key = ecuadorDay(date).slice(0, 7);
+  if (a.acquisitionDate && ecuadorDay(a.acquisitionDate.toDate()) > ecuadorDay(date)) {
+    return 'La fecha de la baja es anterior a la compra.';
+  }
+  const last = [...(a.depreciatedMonths ?? []), depreciatedThrough(a)].sort().pop() ?? '';
+  if (last > key) return `El activo ya está depreciado hasta ${last}, después de la baja. Usa otra fecha o deshaz esos meses.`;
+
+  const pending: string[] = [];
+  const start = a.acquisitionDate ? ecuadorDay(a.acquisitionDate.toDate()).slice(0, 7) : key;
+  for (let y = Number(start.slice(0, 4)); y <= Number(key.slice(0, 4)); y++) {
+    if (!isOpenYear(y)) continue;
+    for (let m = 1; m <= 12; m++) {
+      const k = depreciationMonthKey(y, m);
+      if (k < key && monthlyDepreciationFor(a, k) > 0) pending.push(k);
+    }
+  }
+  return pending.length
+    ? `Antes de la baja faltan por depreciar ${pending.length === 1 ? pending[0] : `${pending.length} meses, desde ${pending[0]}`}.`
+    : null;
+}
+
 /**
  * Líneas del asiento de depreciación, agrupadas por (cuenta, centro de costo):
  *   - Débito: gasto de depreciación, una línea por (cuenta de gasto, centro).

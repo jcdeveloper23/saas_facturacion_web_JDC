@@ -94,6 +94,7 @@ jest.mock('firebase-admin', () => ({
 
 import { processDepreciationForCompany } from '../accounting/run-monthly-depreciation';
 import { previewDepreciation } from '../accounting/preview-depreciation';
+import { disposeFixedAsset, reverseDepreciation, reverseFixedAssetDisposal } from '../accounting/fixed-asset-callables';
 import { depreciationMonthKey } from '../accounting/utils/depreciation-logic';
 
 const C = 'companies/c1';
@@ -290,5 +291,140 @@ describe('previewDepreciation', () => {
   it('solo el admin y el contador de la empresa', async () => {
     await expect(preview(['2026-11'], { role: 'seller', companyId: 'c1' })).rejects.toMatchObject({ code: 'permission-denied' });
     await expect(preview(['2026-11'], { role: 'admin', companyId: 'c2' })).rejects.toMatchObject({ code: 'permission-denied' });
+  });
+});
+
+describe('deshacer, dar de baja y vender', () => {
+  const token = { role: 'accountant', companyId: 'c1' };
+  const call = (fn: any, data: any, t: any = token) => fn.run({ data: { companyId: 'c1', ...data }, auth: { uid: 'u1', token: t } });
+  const lines = (e: any) => e.lines.map((l: any) => [l.accountCode, l.debit, l.credit]);
+  /** Saldo por cuenta de todos los asientos, como el libro mayor. */
+  const ledger = () => {
+    const out: Record<string, number> = {};
+    for (const e of entries()) for (const l of e.lines) out[l.accountCode] = Math.round(((out[l.accountCode] ?? 0) + l.debit - l.credit) * 100) / 100;
+    return out;
+  };
+  const ACC = { assetAccountCode: '1.2.01.005', assetAccountName: 'Equipo' };
+  beforeAll(() => { jest.useFakeTimers({ now: new Date('2026-12-29T17:00:00Z') }); });
+  afterAll(() => { jest.useRealTimers(); });
+  beforeEach(() => {
+    for (const [code, name] of [['1.1.01.003', 'Bancos'], ['4.2.02.001', 'Utilidad venta'], ['5.3.02.001', 'Pérdida venta']]) {
+      store.set(`${C}/chart_of_accounts/${code}`, { code, name, allowsMovement: true, isActive: true });
+    }
+    store.set(`${C}/chart_of_accounts/grupo`, { code: '5.3.02', name: 'Otros', allowsMovement: false, isActive: true });
+  });
+
+  it('deshacer un mes revierte todos sus asientos en su fecha y lo deja pendiente', async () => {
+    addAsset('a');
+    await run(2026, 10); await run(2026, 11);
+    addAsset('tarde', { acquisitionCost: 600 });
+    await run(2026, 11);
+    expect(await call(reverseDepreciation, { monthKey: '2026-11' })).toMatchObject({ entriesReversed: 2, assetsRestored: 2 });
+    expect(asset('a')).toMatchObject({ accumulatedDepreciation: 100, remainingValue: 1100, depreciatedMonths: ['2026-10'], lastDepreciationMonthKey: '2026-10' });
+    expect(asset('tarde')).toMatchObject({ accumulatedDepreciation: 0, remainingValue: 600, depreciatedMonths: [], lastDepreciationMonthKey: '' });
+    const rev = entries().filter((e) => e.reversalOf);
+    expect(rev).toHaveLength(2);
+    expect(rev.map((e) => e.date.toDate().toISOString().slice(0, 10))).toEqual(['2026-11-30', '2026-11-30']);
+    expect(rev.every((e) => e.type === 'depreciation' && !e.monthKey)).toBe(true);
+    expect(new Set(entries().map((e) => e.number)).size).toBe(entries().length);
+    expect(ledger()).toEqual({ '5.2.01.012': 100, '1.2.01.099': -100 });
+
+    await expect(call(reverseDepreciation, { monthKey: '2026-11' })).rejects.toMatchObject({ code: 'failed-precondition' });
+    // Se puede volver a hacer, y no sale como complementario.
+    await run(2026, 11);
+    const last = entries().filter((e) => e.monthKey === '2026-11' && e.status === 'posted');
+    expect(last).toHaveLength(1);
+    expect(last[0].description).toBe('Depreciación mensual 2026-11');
+    expect(last[0].totalDebit).toBe(150);
+  });
+
+  it('no deshace en un ejercicio cerrado, ni si un activo ya se dio de baja, ni un asiento sin detalle', async () => {
+    addAsset('a', ACC);
+    await run(2026, 11);
+    store.set(`${C}/accounting_periods/y2026`, { year: 2026, status: 'closed' });
+    await expect(call(reverseDepreciation, { monthKey: '2026-11' })).rejects.toMatchObject({ code: 'failed-precondition' });
+    store.set(`${C}/accounting_periods/y2026`, { year: 2026, status: 'open' });
+    store.set(`${C}/fixed_assets/a`, { ...asset('a'), disposal: { kind: 'sale' } });
+    await expect(call(reverseDepreciation, { monthKey: '2026-11' })).rejects.toThrow('deshaz antes la baja');
+    store.set(`${C}/journal_entries/viejo`, { type: 'depreciation', monthKey: '2026-05', status: 'posted', number: 7 });
+    await expect(call(reverseDepreciation, { monthKey: '2026-05' })).rejects.toThrow('asiento 7');
+    expect(entries().some((e) => e.reversalOf)).toBe(false);
+  });
+
+  const alDia = async () => { addAsset('a', ACC); await run(2026, 10); await run(2026, 11); };
+
+  it('venta con utilidad: salen costo y acumulada, entra lo recibido', async () => {
+    await alDia();
+    const r = await call(disposeFixedAsset, { assetId: 'a', kind: 'sale', date: '2026-12-15', proceeds: 1150,
+      proceedsAccountCode: '1.1.01.003', resultAccountCode: '4.2.02.001', expectedBookValue: 1000 });
+    expect(r.result).toBe(150);
+    const e = entries().find((x) => x.referenceId === 'a')!;
+    expect(lines(e)).toEqual([['1.2.01.099', 200, 0], ['1.1.01.003', 1150, 0], ['1.2.01.005', 0, 1200], ['4.2.02.001', 0, 150]]);
+    expect(e).toMatchObject({ type: 'automatic', isBalanced: true, totalDebit: 1350, totalCredit: 1350 });
+    expect(asset('a')).toMatchObject({ isActive: false, disposal: { kind: 'sale', bookValue: 1000, proceeds: 1150, result: 150 } });
+    expect(ledger()['1.2.01.099']).toBe(0);
+    expect(await run(2026, 12)).toMatchObject({ skipped: true });
+  });
+
+  it('venta con pérdida y baja sin valor', async () => {
+    await alDia();
+    addAsset('b', { ...ACC, costCenterId: 'cc', costCenterName: 'Norte', acquisitionDate: MockTimestamp.fromDate(new Date('2026-11-20T17:00:00Z')) });
+    await call(disposeFixedAsset, { assetId: 'a', kind: 'sale', date: '2026-12-15', proceeds: 400, proceedsAccountCode: '1.1.01.003', resultAccountCode: '5.3.02.001' });
+    expect(lines(entries().find((x) => x.referenceId === 'a'))).toEqual(
+      [['1.2.01.099', 200, 0], ['1.1.01.003', 400, 0], ['5.3.02.001', 600, 0], ['1.2.01.005', 0, 1200]]);
+    await call(disposeFixedAsset, { assetId: 'b', kind: 'writeoff', date: '2026-12-15', resultAccountCode: '5.3.02.001' });
+    const e = entries().find((x) => x.referenceId === 'b')!;
+    expect(lines(e)).toEqual([['5.3.02.001', 1200, 0], ['1.2.01.005', 0, 1200]]);
+    expect(e.lines[0].costCenterName).toBe('Norte');
+  });
+
+  it('del todo depreciado: la baja no necesita cuenta de pérdida', async () => {
+    addAsset('fin', { ...ACC, accumulatedDepreciation: 1200, remainingValue: 0, depreciatedThroughMonthKey: '2026-11' });
+    await call(disposeFixedAsset, { assetId: 'fin', kind: 'writeoff', date: '2026-12-15' });
+    expect(lines(entries()[0])).toEqual([['1.2.01.099', 1200, 0], ['1.2.01.005', 0, 1200]]);
+  });
+
+  it('deshacer la baja deja el libro mayor y el activo como estaban', async () => {
+    await alDia();
+    const antes = ledger();
+    const activo = { ...asset('a') };
+    await call(disposeFixedAsset, { assetId: 'a', kind: 'writeoff', date: '2026-12-15', resultAccountCode: '5.3.02.001' });
+    await call(reverseFixedAssetDisposal, { assetId: 'a' });
+    expect(ledger()).toEqual({ ...antes, '1.2.01.005': 0, '5.3.02.001': 0 });
+    expect(asset('a')).toMatchObject({ isActive: true, accumulatedDepreciation: activo.accumulatedDepreciation });
+    expect(asset('a').disposal).toBeUndefined();
+    await expect(call(reverseFixedAssetDisposal, { assetId: 'a' })).rejects.toMatchObject({ code: 'failed-precondition' });
+  });
+
+  it.each<[string, any, string]>([
+    ['faltan meses', { date: '2026-12-15' }, 'faltan por depreciar 2 meses, desde 2026-10'],
+    ['fecha anterior a la compra', { date: '2026-08-01' }, 'anterior a la compra'],
+    ['año sin ejercicio', { date: '2025-12-15' }, '2025'],
+    ['fecha futura', { date: '2026-12-31' }, 'futura'],
+    ['cuenta agrupadora', { date: '2026-09-20', resultAccountCode: '5.3.02' }, 'no admite asientos'],
+    ['sin cuenta de pérdida', { date: '2026-09-20', resultAccountCode: '' }, 'pérdida'],
+    ['valor en libros cambiado', { date: '2026-09-20', expectedBookValue: 5 }, 'cambió'],
+    ['venta sin valor', { date: '2026-09-20', kind: 'sale', proceeds: 0 }, 'mayor que cero'],
+  ])('no da de baja: %s', async (_, over, msg) => {
+    addAsset('a', ACC);
+    const before = JSON.stringify([...store.entries()]);
+    await expect(call(disposeFixedAsset, { assetId: 'a', kind: 'writeoff', resultAccountCode: '5.3.02.001', ...over })).rejects.toThrow(msg);
+    expect(JSON.stringify([...store.entries()])).toBe(before);
+  });
+
+  it('no da de baja antes de un mes ya depreciado, ni dos veces', async () => {
+    await alDia();
+    await expect(call(disposeFixedAsset, { assetId: 'a', kind: 'writeoff', date: '2026-10-15', resultAccountCode: '5.3.02.001' }))
+      .rejects.toThrow('ya está depreciado hasta 2026-11');
+    await call(disposeFixedAsset, { assetId: 'a', kind: 'writeoff', date: '2026-12-15', resultAccountCode: '5.3.02.001' });
+    await expect(call(disposeFixedAsset, { assetId: 'a', kind: 'writeoff', date: '2026-12-15', resultAccountCode: '5.3.02.001' }))
+      .rejects.toThrow('ya se dio de baja');
+  });
+
+  it('solo el admin y el contador de la empresa', async () => {
+    for (const fn of [reverseDepreciation, disposeFixedAsset, reverseFixedAssetDisposal]) {
+      await expect(call(fn, {}, { role: 'seller', companyId: 'c1' })).rejects.toMatchObject({ code: 'permission-denied' });
+      await expect(call(fn, {}, { role: 'admin', companyId: 'c2' })).rejects.toMatchObject({ code: 'permission-denied' });
+    }
   });
 });

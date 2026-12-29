@@ -2617,6 +2617,12 @@ const num = v => ({ doubleValue: v });
     })) {
       await expectStatus(`ya depreciado: NO se cambia ${caso}`, await patch(`${FA}/faD`, admin, f), S.DENIED);
     }
+    const baja = { disposal: { mapValue: { fields: { kind: str('sale') } } } };
+    await expectStatus('nadie da de baja con asiento desde el cliente', await patch(`${FA}/fa2`, admin, { ...baja, isActive: bool(false) }), S.DENIED);
+    await expectStatus('ni lo registra ya dado de baja', await create(FA, 'faB', admin, activo(baja)), S.DENIED);
+    await seed(FA, 'faV', activo({ ...baja, isActive: bool(false) }));
+    await expectStatus('uno dado de baja no se reactiva', await patch(`${FA}/faV`, admin, { isActive: bool(true) }), S.DENIED);
+    await expectStatus('ni se le borra la baja', await patch(`${FA}/faV`, admin, { disposal: nulo }), S.DENIED);
     await expectStatus('nadie borra un activo', await del(`${FA}/fa1`, admin), S.DENIED);
 
     await seed('companies/c1/journal_entries', 'jeDep', { status: str('posted'), type: str('depreciation'), periodId: str('y2026'), lines: linea(30) });

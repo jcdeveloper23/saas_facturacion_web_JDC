@@ -46,7 +46,8 @@ export const previewDepreciation = onCall(async (request) => {
 
   const withEntry = new Set<string>();
   await mapWithConcurrency(months.filter(isOpen), 10, async (m) => {
-    const snap = await col('journal_entries').where('type', '==', 'depreciation').where('monthKey', '==', m).limit(1).get();
+    const snap = await col('journal_entries').where('type', '==', 'depreciation').where('monthKey', '==', m)
+      .where('status', '==', 'posted').limit(1).get();
     if (!snap.empty) withEntry.add(m);
   });
 

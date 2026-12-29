@@ -50,7 +50,7 @@ export async function processDepreciationForCompany(
   const periodQuery  = db.collection(`companies/${companyId}/accounting_periods`)
     .where('year', '==', year).where('status', '==', 'open').limit(1);
   const entriesQuery = db.collection(`companies/${companyId}/journal_entries`)
-    .where('type', '==', 'depreciation').where('monthKey', '==', monthKey).limit(1);
+    .where('type', '==', 'depreciation').where('monthKey', '==', monthKey).where('status', '==', 'posted').limit(1);
   const counterRef   = db.doc(`companies/${companyId}/counters/journal_entries`);
   const entryRef     = db.collection(`companies/${companyId}/journal_entries`).doc();
 

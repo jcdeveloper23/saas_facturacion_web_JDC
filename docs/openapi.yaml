@@ -2336,6 +2336,44 @@ paths:
         '200':
           description: "{ months, assetsWithProblems }"
 
+  /reverseDepreciation:
+    post:
+      tags: [Accounting]
+      summary: "Deshacer la depreciación de un mes"
+      description: |
+        Recibe `{ companyId, monthKey: 'YYYY-MM' }`. Revierte los asientos del mes con su misma
+        fecha y los activos vuelven a tenerlo pendiente. Ejercicio abierto; admin y contador.
+      security:
+        - FirebaseIdToken: []
+      responses:
+        '200':
+          description: "{ monthKey, entriesReversed, assetsRestored }"
+
+  /disposeFixedAsset:
+    post:
+      tags: [Accounting]
+      summary: "Dar de baja o vender un activo fijo, con su asiento"
+      description: |
+        Recibe `{ companyId, assetId, kind: 'sale' | 'writeoff', date: 'YYYY-MM-DD', proceeds,
+        proceedsAccountCode, resultAccountCode, expectedBookValue, notes }`. `proceeds` va sin IVA.
+        Exige que no queden meses por depreciar antes del mes de la baja.
+      security:
+        - FirebaseIdToken: []
+      responses:
+        '200':
+          description: "{ entryId, entryNumber, result }"
+
+  /reverseFixedAssetDisposal:
+    post:
+      tags: [Accounting]
+      summary: "Deshacer la baja o venta de un activo fijo"
+      description: "Recibe `{ companyId, assetId }`. Revierte el asiento y el activo vuelve a estar en uso."
+      security:
+        - FirebaseIdToken: []
+      responses:
+        '200':
+          description: "{ reversalId }"
+
   /runDepreciationForMonth:
     post:
       tags: [Accounting]

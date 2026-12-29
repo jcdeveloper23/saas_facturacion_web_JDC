@@ -705,6 +705,7 @@ service cloud.firestore {
       return d.name is string && d.name.size() > 0 && d.name.size() <= 120
           && d.category in ['land', 'building', 'furniture', 'machinery', 'computer', 'vehicle', 'other']
           && d.isActive is bool
+          && d.get('disposal', null) == null
           && d.acquisitionDate is timestamp
           && d.assetAccountCode is string && d.assetAccountCode.size() > 0
           && d.acquisitionCost is number && d.acquisitionCost > 0
@@ -2313,6 +2314,8 @@ service cloud.firestore {
                       && fixedAssetUntouched(request.resource.data);
         allow update: if isAuthenticated() && belongsToCompany(companyId)
                       && (isAdmin() || isAccountant())
+                      // Dado de baja o vendido: solo el servidor.
+                      && resource.data.get('disposal', null) == null
                       && (fixedAssetUntouched(resource.data)
                           ? fixedAssetValid(request.resource.data)
                             && fixedAssetUntouched(request.resource.data)
