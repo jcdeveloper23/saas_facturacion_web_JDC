@@ -2554,5 +2554,75 @@ const num = v => ({ doubleValue: v });
     await expectStatus('traspaso de 5 líneas: el cajero sin permiso, no',
       await bigTransfer(who['cajero sin permiso (c1, matriz)'], 5), S.DENIED);
   }
+  // ── activos fijos (2026-12-29) ───────────────────────────────────────────
+  {
+    const FA = 'companies/c1/fixed_assets';
+    const int = v => ({ integerValue: String(v) });
+    const nulo = { nullValue: null };
+    const activo = (over = {}) => ({
+      name: str('Laptop'), category: str('computer'), isActive: bool(true), depreciable: bool(true),
+      acquisitionDate: ts(), acquisitionCost: num(1200), residualValue: num(120), usefulLifeMonths: int(36),
+      accumulatedDepreciation: num(0), remainingValue: num(1200), depreciatedMonths: { arrayValue: {} },
+      depreciatedThroughMonthKey: nulo,
+      assetAccountCode: str('1.2.01.005'), accDepreciationAccountCode: str('1.2.01.010'),
+      expenseAccountCode: str('5.2.01.012'), ...over });
+    await expectStatus('el contador registra un activo fijo', await create(FA, 'fa1', conta, activo()), S.OK);
+    await expectStatus('el admin también', await create(FA, 'fa2', admin, activo()), S.OK);
+    await expectStatus('el vendedor NO registra activos', await create(FA, 'fa3', seller, activo()), S.DENIED);
+    await expectStatus('el cajero NO registra activos', await create(FA, 'fa3', cashier, activo()), S.DENIED);
+    await expectStatus('el admin de otra empresa NO', await create(FA, 'fa3', ajeno, activo()), S.DENIED);
+    await expectStatus('el vendedor NO lee los activos', await req(`${FA}/fa1`, seller), S.DENIED);
+    await expectStatus('un terreno: no se deprecia y va sin vida útil ni cuentas de depreciación',
+      await create(FA, 'faT', conta, activo({ category: str('land'), depreciable: bool(false), usefulLifeMonths: int(0),
+        accDepreciationAccountCode: str(''), expenseAccountCode: str('') })), S.OK);
+    await expectStatus('uno en uso: con lo acumulado y hasta qué mes', await create(FA, 'faU', conta, activo({
+      accumulatedDepreciation: num(300), remainingValue: num(900), depreciatedThroughMonthKey: str('2026-11') })), S.OK);
+
+    const malos = {
+      'acumulado sin decir hasta qué mes': { accumulatedDepreciation: num(300), remainingValue: num(900) },
+      'un mes que no existe': { depreciatedThroughMonthKey: str('2026-13') },
+      'valor en libros que no cuadra': { remainingValue: num(1000) },
+      'más depreciado de lo depreciable': { accumulatedDepreciation: num(1190), remainingValue: num(10), depreciatedThroughMonthKey: str('2026-11') },
+      'residual igual al costo': { residualValue: num(1200) },
+      'sin vida útil': { usefulLifeMonths: int(0) },
+      'sin cuenta de gasto': { expenseAccountCode: str('') },
+      'costo cero': { acquisitionCost: num(0), remainingValue: num(0), residualValue: num(0) },
+      'categoría inventada': { category: str('avion') },
+      'con meses ya depreciados': { depreciatedMonths: list(['2026-11']) },
+      'con último mes ya depreciado': { lastDepreciationMonthKey: str('2026-11') },
+    };
+    for (const [caso, over] of Object.entries(malos)) {
+      await expectStatus(`activo fijo rechazado: ${caso}`, await create(FA, 'faMalo', admin, activo(over)), S.DENIED);
+    }
+
+    await expectStatus('sin meses depreciados se corrige el costo',
+      await patch(`${FA}/fa1`, conta, { acquisitionCost: num(1500), remainingValue: num(1500) }), S.OK);
+    await expectStatus('pero no solo el valor en libros',
+      await patch(`${FA}/fa1`, conta, { remainingValue: num(1) }), S.DENIED);
+    await expectStatus('sin meses depreciados se inactiva', await patch(`${FA}/fa1`, conta, { isActive: bool(false) }), S.OK);
+    await expectStatus('nadie marca meses como depreciados',
+      await patch(`${FA}/fa2`, admin, { depreciatedMonths: list(['2026-11']) }), S.DENIED);
+
+    await seed(FA, 'faD', activo({ accumulatedDepreciation: num(30), remainingValue: num(1170),
+      depreciatedMonths: list(['2026-11']), lastDepreciationMonthKey: str('2026-11') }));
+    await expectStatus('ya depreciado: se cambian el nombre y la cuenta de gasto',
+      await patch(`${FA}/faD`, conta, { name: str('Laptop gerencia'), expenseAccountCode: str('5.1.01.001') }), S.OK);
+    for (const [caso, f] of Object.entries({
+      'el costo': { acquisitionCost: num(1300), remainingValue: num(1270) },
+      'la vida útil': { usefulLifeMonths: int(12) },
+      'lo acumulado': { accumulatedDepreciation: num(0), remainingValue: num(1200) },
+      'los meses hechos': { depreciatedMonths: { arrayValue: {} }, lastDepreciationMonthKey: str('') },
+      'el estado': { isActive: bool(false) },
+      'la cuenta de depreciación acumulada': { accDepreciationAccountCode: str('1.2.01.011') },
+    })) {
+      await expectStatus(`ya depreciado: NO se cambia ${caso}`, await patch(`${FA}/faD`, admin, f), S.DENIED);
+    }
+    await expectStatus('nadie borra un activo', await del(`${FA}/fa1`, admin), S.DENIED);
+
+    await seed('companies/c1/journal_entries', 'jeDep', { status: str('posted'), type: str('depreciation'), periodId: str('y2026'), lines: linea(30) });
+    await expectStatus('el asiento de depreciación no se anula suelto',
+      await patch('companies/c1/journal_entries/jeDep', admin, anularAsiento()), S.DENIED);
+  }
+
   report();
 })();

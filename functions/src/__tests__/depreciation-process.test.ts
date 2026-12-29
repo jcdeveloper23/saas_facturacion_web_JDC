@@ -229,4 +229,11 @@ describe('processDepreciationForCompany', () => {
     store.set(`${C}/fixed_assets/sinCuenta`, { ...asset('sinCuenta'), expenseAccountCode: '5.2.01.012' });
     expect(await run(2026, 11)).toMatchObject({ assetsProcessed: 1 });
   });
+
+  it('un terreno o un activo sin vida útil no se deprecia', async () => {
+    addAsset('terreno', { depreciable: false, usefulLifeMonths: 0 });
+    addAsset('sinVida', { usefulLifeMonths: 0 });
+    expect(await run(2026, 11)).toMatchObject({ skipped: true });
+    expect(entries()).toHaveLength(0);
+  });
 });

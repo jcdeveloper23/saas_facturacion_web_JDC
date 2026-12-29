@@ -75,6 +75,8 @@ export interface FixedAssetData extends DepreciableAsset {
   accumulatedDepreciation?: number;
   remainingValue?: number;
   isActive?: boolean;
+  /** false: no se deprecia nunca (terrenos). */
+  depreciable?: boolean;
   /** El mes más reciente ya depreciado, 'YYYY-MM'. */
   lastDepreciationMonthKey?: string;
   /** Cada mes ya depreciado por el sistema. */
@@ -106,14 +108,16 @@ export function isMonthDepreciated(a: FixedAssetData, monthKey: string): boolean
 
 /** Lo que se deprecia del activo ese mes (0 = nada). Empieza el mes siguiente al de compra. */
 export function monthlyDepreciationFor(a: FixedAssetData, monthKey: string): number {
-  if (a.isActive !== true || isMonthDepreciated(a, monthKey)) return 0;
+  if (a.isActive !== true || a.depreciable === false || isMonthDepreciated(a, monthKey)) return 0;
   if (a.acquisitionDate && ecuadorDay(a.acquisitionDate.toDate()).slice(0, 7) >= monthKey) return 0;
 
   const residual = a.residualValue ?? 0;
   const pending = round2((a.remainingValue ?? 0) - residual);
   if (!(pending > 0)) return 0;
 
-  const life = a.usefulLifeMonths && a.usefulLifeMonths > 0 ? a.usefulLifeMonths : 1;
+  // Sin vida útil no hay cuota: antes contaba como 1 mes y se iba todo de una vez.
+  const life = a.usefulLifeMonths ?? 0;
+  if (!(life > 0)) return 0;
   const monthly = round2(((a.acquisitionCost ?? 0) - residual) / life);
   if (!(monthly > 0)) return 0;
 
