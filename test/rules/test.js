@@ -1693,6 +1693,52 @@ const num = v => ({ doubleValue: v });
     await expectStatus('unidades: otra empresa no las lee',
       await req('companies/c1/units/CAJA', ajeno), S.DENIED);
 
+    // sellers: vendedores (2026-12-29). Solo el admin escribe; no se borran.
+    const vendedor = (extra = {}) => ({ name: str('ALICIA BERNAL'), taxIdType: str('CI'), taxId: str('1309886115'),
+      isActive: bool(true), ownClientsOnly: bool(false), graceDays: num(0), functions: arr([str('Ventas')]), ...extra });
+    await expectStatus('vendedores: el admin crea',
+      await create('companies/c1/sellers', 'v1', admin, vendedor()), S.OK);
+    await expectStatus('vendedores: el admin inactiva',
+      await patch('companies/c1/sellers/v1', admin, { isActive: bool(false) }), S.OK);
+    await expectStatus('vendedores: el vendedor NO crea',
+      await create('companies/c1/sellers', 'v2', seller, vendedor()), S.DENIED);
+    await expectStatus('vendedores: el contador NO edita',
+      await patch('companies/c1/sellers/v1', conta, { name: str('X') }), S.DENIED);
+    await expectStatus('vendedores: sin nombre, no',
+      await create('companies/c1/sellers', 'v3', admin, vendedor({ name: str('') })), S.DENIED);
+    await expectStatus('vendedores: días de gracia negativos, no',
+      await create('companies/c1/sellers', 'v4', admin, vendedor({ graceDays: num(-1) })), S.DENIED);
+    await expectStatus('vendedores: no se borran, ni el admin',
+      await del('companies/c1/sellers/v1', admin), S.DENIED);
+    await expectStatus('vendedores: el cajero los lee',
+      await req('companies/c1/sellers/v1', cashier), S.OK);
+    await expectStatus('vendedores: otra empresa no los lee',
+      await req('companies/c1/sellers/v1', ajeno), S.DENIED);
+
+    // customerGroups: grupos de clientes (2026-12-29). Solo el admin escribe.
+    const grupo = (extra = {}) => ({ name: str('MAYORISTA'), description: str('Mayoristas'), priceList: num(2),
+      accountCode: str('1.1.2.01.01.'), accountName: str('Clientes'), defaultPosCustomer: bool(false), ...extra });
+    await expectStatus('grupos de clientes: el admin crea',
+      await create('companies/c1/customerGroups', 'g1', admin, grupo()), S.OK);
+    await expectStatus('grupos de clientes: el admin modifica',
+      await patch('companies/c1/customerGroups/g1', admin, { defaultPosCustomer: bool(true) }), S.OK);
+    await expectStatus('grupos de clientes: el vendedor NO crea',
+      await create('companies/c1/customerGroups', 'g2', seller, grupo()), S.DENIED);
+    await expectStatus('grupos de clientes: el contador NO edita',
+      await patch('companies/c1/customerGroups/g1', conta, { name: str('X') }), S.DENIED);
+    await expectStatus('grupos de clientes: sin nombre, no',
+      await create('companies/c1/customerGroups', 'g3', admin, grupo({ name: str('') })), S.DENIED);
+    await expectStatus('grupos de clientes: lista de precios 5, no',
+      await create('companies/c1/customerGroups', 'g4', admin, grupo({ priceList: num(5) })), S.DENIED);
+    await expectStatus('grupos de clientes: el cajero los lee',
+      await req('companies/c1/customerGroups/g1', cashier), S.OK);
+    await expectStatus('grupos de clientes: otra empresa no los lee',
+      await req('companies/c1/customerGroups/g1', ajeno), S.DENIED);
+    await expectStatus('grupos de clientes: el contador NO borra',
+      await del('companies/c1/customerGroups/g1', conta), S.DENIED);
+    await expectStatus('grupos de clientes: el admin borra',
+      await del('companies/c1/customerGroups/g1', admin), S.OK);
+
     // price-changes: registro de cambios masivos de precio.
     const cambio = { kind: str('percent'), value: num(10), count: num(1), itemsTruncated: bool(false),
       items: arr([map({ productId: str('inv1'), before: num(10), after: num(11) })]) };

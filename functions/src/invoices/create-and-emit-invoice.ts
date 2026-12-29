@@ -122,6 +122,12 @@ export interface CreateInvoicePayload {
    */
   costCenterId?: string;
   costCenterName?: string;
+  /**
+   * Vendedor que hizo la venta (`sellers/{id}`, 2026-12-29). Solo se anota:
+   * no cambia totales, XML ni asiento. Se guarda si existe y está activo, con
+   * el nombre de su ficha; si no, la factura se emite igual, sin vendedor.
+   */
+  sellerId?: string;
   lines: ExternalInvoiceLine[];
   paymentMethods?: ExternalPaymentMethod[];
   notes?: string;
@@ -465,6 +471,17 @@ export const createAndEmitInvoice = onCall(
       }
     }
 
+    const pedidoVendedor = `${data.sellerId ?? ''}`.trim();
+    let seller: { id: string; name: string } | null = null;
+    if (pedidoVendedor && !pedidoVendedor.includes('/')) {
+      const vendedor = await db.doc(`companies/${companyId}/sellers/${pedidoVendedor}`).get();
+      if (vendedor.exists && vendedor.data()?.['isActive'] !== false) {
+        seller = { id: pedidoVendedor, name: `${vendedor.data()?.['name'] ?? ''}` };
+      } else {
+        console.warn('[createAndEmitInvoice] sellerId inexistente o inactivo, se ignora');
+      }
+    }
+
     if (!sri?.establishment || !sri?.emissionPoint) {
       throw new HttpsError(
         'failed-precondition',
@@ -575,6 +592,7 @@ export const createAndEmitInvoice = onCall(
         customerAddress:     optionalText(data.customer.address, 300),
         customerPhone:       optionalText(data.customer.phone, 30),
         ...(costCenter ? { costCenterId: costCenter.id, costCenterName: costCenter.name } : {}),
+        ...(seller ? { sellerId: seller.id, sellerName: seller.name } : {}),
 
         // ── Líneas ──────────────────────────────────────────────────────────
         lines: mappedLines.map(l => ({

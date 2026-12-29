@@ -337,6 +337,10 @@ service cloud.firestore {
         'stock-documents', 'units', 'price-changes', 'waybills',
         // Trabajos de recálculo de costos (2026-12-23).
         'cost-recalc-jobs',
+        // Vendedores (Configuración › Vendedores, 2026-12-29).
+        'sellers',
+        // Grupos de clientes (customerGroups, 2026-12-29): los escribe el admin.
+        'customerGroups',
         // Roles de la empresa (Perfiles y roles): desde el 2026-12-23 las
         // reglas de inventario leen sus permisos (hasStockPerm).
         'roles'
@@ -422,6 +426,25 @@ service cloud.firestore {
               && hasStockPerm(companyId, ['stock.edit']))
           || (k.hasOnly(['averageCost', 'costPrice', 'costRecalculatedAt', 'updatedAt'])
               && hasAllStockPerms(companyId, ['stock.edit', 'products.edit']));
+    }
+
+    // ─── Vendedores (sellers, 2026-12-29) ─────────────────────────────────
+    function sellerDocOk(d) {
+      return d.get('name', '') is string && d.get('name', '').size() > 0 && d.get('name', '').size() <= 200
+          && d.get('isActive', true) is bool
+          && d.get('ownClientsOnly', false) is bool
+          && d.get('graceDays', 0) is number && d.get('graceDays', 0) >= 0 && d.get('graceDays', 0) <= 365
+          && d.get('functions', []) is list && d.get('functions', []).size() <= 20
+          && d.get('taxId', '') is string && d.get('taxId', '').size() <= 20;
+    }
+
+    // ─── Grupos de clientes (customerGroups, 2026-12-29) ─────────────────
+    function customerGroupDocOk(d) {
+      return d.get('name', '') is string && d.get('name', '').size() > 0 && d.get('name', '').size() <= 100
+          && d.get('description', '') is string && d.get('description', '').size() <= 300
+          && d.get('priceList', 1) is number && d.get('priceList', 1) >= 1 && d.get('priceList', 1) <= 4
+          && d.get('accountCode', '') is string && d.get('accountCode', '').size() <= 40
+          && d.get('defaultPosCustomer', false) is bool;
     }
 
     // ─── Documentos de inventario (stock-documents, 2026-12-23) ─────────
@@ -1746,6 +1769,27 @@ service cloud.firestore {
                       && request.resource.data.get('code', '') == resource.data.get('code', unitId);
         allow delete: if isAuthenticated() && belongsToCompany(companyId)
                       && (isAdmin() || hasRole('seller'));
+      }
+
+      // Vendedores (Configuración › Vendedores, 2026-12-29), como en el
+      // sistema anterior: ficha, supervisor, funciones y «solo clientes
+      // propios». Los leen todos los de la empresa (la factura elegirá uno);
+      // los crea y edita solo el administrador, como el resto de la
+      // configuración. No se borran: se inactivan, porque las facturas los
+      // referenciarán.
+      match /sellers/{sellerId} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId);
+        allow create, update: if isAuthenticated() && belongsToCompany(companyId) && isAdmin()
+                              && sellerDocOk(request.resource.data);
+        allow delete: if false;
+      }
+
+      match /customerGroups/{groupId} {
+        allow read: if isAuthenticated() && belongsToCompany(companyId);
+        allow create, update: if isAuthenticated() && belongsToCompany(companyId) && isAdmin()
+                              && customerGroupDocOk(request.resource.data);
+        // Conectate revisa antes que ningún cliente tenga el grupo asignado.
+        allow delete: if isAuthenticated() && belongsToCompany(companyId) && isAdmin();
       }
 
       // Registro de los cambios masivos de precio: se escribe una vez.
