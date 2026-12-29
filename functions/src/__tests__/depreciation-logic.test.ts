@@ -160,7 +160,7 @@ describe('runDepreciationForMonth: permisos', () => {
   it.each(['admin', 'accountant'])('%s de la empresa: procesa el mes', async (role) => {
     const r = await call({ role, companyId: 'c1' });
     expect(r).toMatchObject({ success: true, assetsProcessed: 2, entryId: 'e1' });
-    expect(mockProcess).toHaveBeenCalledWith('c1', 2026, 11, '2026-11');
+    expect(mockProcess).toHaveBeenCalledWith('c1', 2026, 11, '2026-11', undefined);
   });
   it('un mes futuro se rechaza; el mes en curso, no', async () => {
     const run = (year: number, month: number) => (runDepreciationForMonth as any)

@@ -1,9 +1,10 @@
 import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import { logger } from 'firebase-functions/v2';
 import {
-  FixedAssetData, buildDepreciationLines, depreciationEntryDate, depreciationPatch, mapWithConcurrency,
-  missingAccounts, monthlyDepreciationFor, previousMonthInEcuador
+  AssetProblem, FixedAssetData, buildDepreciationLines, depreciationDescription, depreciationEntryDate, depreciationPatch,
+  mapWithConcurrency, planDepreciation, plannedTotal, previousMonthInEcuador
 } from './utils/depreciation-logic';
 
 // ─── Depreciación Mensual Automática ─────────────────────────────────────────
@@ -31,14 +32,16 @@ export interface DepreciationResult {
   skipped?: boolean;
   message: string;
   /** Activos que tocaba depreciar y no se pudo: les faltan cuentas. Siguen pendientes. */
-  assetsWithProblems?: Array<{ assetId: string; name: string; problem: string }>;
+  assetsWithProblems?: AssetProblem[];
 }
 
 export async function processDepreciationForCompany(
   companyId: string,
   year: number,
   month: number,
-  monthKey: string
+  monthKey: string,
+  /** El total que vio quien confirmó: si ya no es ese, no se contabiliza. */
+  expectedTotal?: number
 ): Promise<DepreciationResult> {
   const db     = admin.firestore();
   const prefix = `[depreciation][${companyId}][${monthKey}]`;
@@ -56,18 +59,11 @@ export async function processDepreciationForCompany(
     // la vez no pueden depreciar el mismo mes dos veces.
     const assetsSnap = await tx.get(assetsQuery);
 
-    const items: Array<{ ref: admin.firestore.DocumentReference; id: string; asset: FixedAssetData; actualDep: number }> = [];
-    const problems: NonNullable<DepreciationResult['assetsWithProblems']> = [];
-    for (const doc of assetsSnap.docs) {
-      const asset = doc.data() as FixedAssetData;
-      const actualDep = monthlyDepreciationFor(asset, monthKey);
-      if (actualDep <= 0) continue;
-      const missing = missingAccounts(asset);
-      if (missing.length) {
-        problems.push({ assetId: doc.id, name: asset.name ?? '', problem: `Falta la cuenta de ${missing.join(' y de ')}` });
-        continue;
-      }
-      items.push({ ref: doc.ref, id: doc.id, asset, actualDep });
+    const { items, problems } = planDepreciation(
+      assetsSnap.docs.map((d) => ({ id: d.id, asset: d.data() as FixedAssetData })), monthKey);
+    const refs = new Map(assetsSnap.docs.map((d) => [d.id, d.ref]));
+    if (expectedTotal !== undefined && Math.abs(plannedTotal(items) - expectedTotal) >= 0.005) {
+      throw new HttpsError('aborted', `La depreciación de ${monthKey} cambió desde la vista previa. Revísala otra vez.`);
     }
     const withProblems = problems.length ? { assetsWithProblems: problems } : {};
 
@@ -94,7 +90,7 @@ export async function processDepreciationForCompany(
 
     // Asiento
     const complementary = !previousSnap.empty;
-    const description   = `Depreciación mensual ${monthKey}${complementary ? ' (complementaria)' : ''}`;
+    const description   = depreciationDescription(monthKey, complementary);
     const lines         = buildDepreciationLines(items, description);
     const totalDebit    = round2(lines.reduce((s, l) => s + l.debit,  0));
     const totalCredit   = round2(lines.reduce((s, l) => s + l.credit, 0));
@@ -131,8 +127,8 @@ export async function processDepreciationForCompany(
       createdAt:   now,
       updatedAt:   now
     });
-    for (const { ref, asset, actualDep } of items) {
-      tx.update(ref, { ...depreciationPatch(asset, monthKey, actualDep), updatedAt: now });
+    for (const { id, asset, actualDep } of items) {
+      tx.update(refs.get(id)!, { ...depreciationPatch(asset, monthKey, actualDep), updatedAt: now });
     }
 
     return {

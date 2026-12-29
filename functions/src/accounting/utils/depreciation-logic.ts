@@ -135,6 +135,39 @@ export function missingAccounts(a: FixedAssetData): string[] {
   return out;
 }
 
+export interface PlannedDepreciation { id: string; asset: FixedAssetData; actualDep: number }
+export interface AssetProblem { assetId: string; name: string; problem: string }
+
+/**
+ * Qué activos tocan ese mes y por cuánto. La usan la depreciación y su vista
+ * previa: las dos tienen que dar lo mismo.
+ */
+export function planDepreciation(
+  assets: Array<{ id: string; asset: FixedAssetData }>, monthKey: string,
+): { items: PlannedDepreciation[]; problems: AssetProblem[] } {
+  const items: PlannedDepreciation[] = [];
+  const problems: AssetProblem[] = [];
+  for (const { id, asset } of assets) {
+    const actualDep = monthlyDepreciationFor(asset, monthKey);
+    if (actualDep <= 0) continue;
+    const missing = missingAccounts(asset);
+    if (missing.length) {
+      problems.push({ assetId: id, name: asset.name ?? '', problem: `Falta la cuenta de ${missing.join(' y de ')}` });
+    } else {
+      items.push({ id, asset, actualDep });
+    }
+  }
+  return { items, problems };
+}
+
+export function plannedTotal(items: PlannedDepreciation[]): number {
+  return round2(items.reduce((s, i) => s + i.actualDep, 0));
+}
+
+export function depreciationDescription(monthKey: string, complementary: boolean): string {
+  return `Depreciación mensual ${monthKey}${complementary ? ' (complementaria)' : ''}`;
+}
+
 /** Cómo queda el activo después de depreciar `amount` en `monthKey`. */
 export function depreciationPatch(a: FixedAssetData, monthKey: string, amount: number) {
   const through = depreciatedThrough(a);

@@ -93,6 +93,7 @@ jest.mock('firebase-admin', () => ({
 }));
 
 import { processDepreciationForCompany } from '../accounting/run-monthly-depreciation';
+import { previewDepreciation } from '../accounting/preview-depreciation';
 import { depreciationMonthKey } from '../accounting/utils/depreciation-logic';
 
 const C = 'companies/c1';
@@ -235,5 +236,59 @@ describe('processDepreciationForCompany', () => {
     addAsset('sinVida', { usefulLifeMonths: 0 });
     expect(await run(2026, 11)).toMatchObject({ skipped: true });
     expect(entries()).toHaveLength(0);
+  });
+});
+
+describe('previewDepreciation', () => {
+  const preview = (months: any, token: any = { role: 'accountant', companyId: 'c1' }) =>
+    (previewDepreciation as any).run({ data: { companyId: 'c1', months }, auth: { uid: 'u', token } });
+  beforeAll(() => { jest.useFakeTimers({ now: new Date('2026-12-29T17:00:00Z') }); });
+  afterAll(() => { jest.useRealTimers(); });
+
+  it('da lo mismo que después contabiliza, y no escribe nada', async () => {
+    addAsset('a', { acquisitionCost: 110, residualValue: 10, usefulLifeMonths: 3 });
+    addAsset('b', { costCenterId: 'cc', costCenterName: 'Norte' });
+    const before = JSON.stringify([...store.entries()]);
+    const p = await preview(['2026-12', '2026-10', '2026-11']);
+    expect(JSON.stringify([...store.entries()])).toBe(before);
+    expect(p.months.map((m: any) => [m.monthKey, m.total])).toEqual([['2026-10', 133.33], ['2026-11', 133.33], ['2026-12', 133.34]]);
+
+    for (const m of p.months) {
+      await processDepreciationForCompany('c1', 2026, Number(m.monthKey.slice(5)), m.monthKey, m.total);
+    }
+    entries().forEach((e, i) => {
+      expect(e.totalDebit).toBe(p.months[i].total);
+      expect(e.lines.map((l: any) => [l.accountCode, l.debit, l.credit, l.costCenterName]))
+        .toEqual(p.months[i].lines.map((l: any) => [l.accountCode, l.debit, l.credit, l.costCenterName]));
+    });
+  });
+
+  it('dice qué meses no se pueden, cuáles son complementarios y qué activos tienen problemas', async () => {
+    addAsset('a', { acquisitionDate: MockTimestamp.fromDate(new Date('2025-11-10T17:00:00Z')) });
+    await run(2026, 1);
+    addAsset('tarde', { acquisitionDate: MockTimestamp.fromDate(new Date('2025-11-10T17:00:00Z')) });
+    addAsset('sinCuenta', { accDepreciationAccountCode: '' });
+    const p = await preview(['2025-12', '2026-01', '2026-11']);
+    expect(p.months[0].blocked).toContain('2025');
+    expect(p.months[1]).toMatchObject({ blocked: null, complementary: true, total: 100, items: [{ assetId: 'tarde', amount: 100 }] });
+    expect(p.months[2].total).toBe(200);
+    expect(p.assetsWithProblems).toEqual([
+      { assetId: 'sinCuenta', name: 'Activo sinCuenta', problem: 'Falta la cuenta de depreciación acumulada' }]);
+  });
+
+  it('si algo cambió desde la vista previa, no contabiliza', async () => {
+    addAsset('a');
+    await expect(processDepreciationForCompany('c1', 2026, 11, '2026-11', 250)).rejects.toMatchObject({ code: 'aborted' });
+    expect(entries()).toHaveLength(0);
+    expect(asset('a').accumulatedDepreciation).toBe(0);
+  });
+
+  it.each([[[]], [['2026-13']], [['2027-01']], ['2026-11'], [[202611]]])('rechaza %j', async (months) => {
+    await expect(preview(months)).rejects.toMatchObject({ code: 'invalid-argument' });
+  });
+
+  it('solo el admin y el contador de la empresa', async () => {
+    await expect(preview(['2026-11'], { role: 'seller', companyId: 'c1' })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(preview(['2026-11'], { role: 'admin', companyId: 'c2' })).rejects.toMatchObject({ code: 'permission-denied' });
   });
 });

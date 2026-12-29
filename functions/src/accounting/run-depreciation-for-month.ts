@@ -9,7 +9,8 @@ import { requireCompanyRole } from '../utils/callable-auth';
 // Permite ejecutar la depreciación de un mes específico desde el frontend.
 // Usa la misma lógica que runMonthlyDepreciation (processDepreciationForCompany).
 //
-// Input:  { companyId: string; year: number; month: number }
+// Input:  { companyId: string; year: number; month: number; expectedTotal?: number }
+//         expectedTotal: el total de la vista previa (previewDepreciation); si cambió, no contabiliza.
 // Output: { success: boolean; assetsProcessed: number; entryId?: string; skipped?: boolean; message: string;
 //           assetsWithProblems: { assetId, name, problem }[] }
 
@@ -19,10 +20,11 @@ export const runDepreciationForMonth = onCall(async (request) => {
     throw new HttpsError('unauthenticated', 'No autenticado');
   }
 
-  const { companyId, year, month } = request.data as {
+  const { companyId, year, month, expectedTotal } = request.data as {
     companyId?: string;
     year?: number;
     month?: number;
+    expectedTotal?: number;
   };
 
   // Validar inputs
@@ -38,6 +40,10 @@ export const runDepreciationForMonth = onCall(async (request) => {
     throw new HttpsError('invalid-argument', 'month es requerido y debe ser un entero entre 1 y 12');
   }
 
+  if (expectedTotal !== undefined && (typeof expectedTotal !== 'number' || !Number.isFinite(expectedTotal))) {
+    throw new HttpsError('invalid-argument', 'expectedTotal debe ser un número');
+  }
+
   // El caller debe ser admin o contador de la empresa (super_admin siempre pasa),
   // igual que el resto de callables contables (requireCompanyRole).
   requireCompanyRole(request, companyId, ['admin', 'accountant']);
@@ -50,7 +56,7 @@ export const runDepreciationForMonth = onCall(async (request) => {
   logger.info('[runDepreciationForMonth] Iniciando depreciación manual:', { companyId, year, month, monthKey });
 
   try {
-    const result = await processDepreciationForCompany(companyId, year, month, monthKey);
+    const result = await processDepreciationForCompany(companyId, year, month, monthKey, expectedTotal);
 
     logger.info('[runDepreciationForMonth] Completado:', { companyId, monthKey, ...result });
 
@@ -63,6 +69,7 @@ export const runDepreciationForMonth = onCall(async (request) => {
       assetsWithProblems: result.assetsWithProblems ?? []
     };
   } catch (err) {
+    if (err instanceof HttpsError) throw err;
     logger.error('[runDepreciationForMonth] Error:', { companyId, monthKey, err });
     throw new HttpsError('internal', 'Error al procesar la depreciación');
   }
