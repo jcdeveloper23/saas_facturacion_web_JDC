@@ -70,6 +70,7 @@ export { onPosSaleComplete } from './pos/on-pos-sale-complete';
 export { onInvoiceStock }    from './stock/on-invoice-stock';
 export { onPurchaseReceive } from './stock/on-purchase-receive';
 export { reprocessStock }    from './stock/reprocess-stock';
+export { warehouseStockReport } from './stock/warehouse-stock-report';
 // Inventario ola 3 (2026-12-23): asiento de Ingreso/Baja/Toma física y recálculo de costos en segundo plano.
 export { generateJournalEntryFromStockDocument } from './accounting/generate-journal-entry-from-stock-document';
 export { runCostRecalcJob }  from './stock/run-cost-recalc-job';
