@@ -421,10 +421,24 @@ export const collectInvoicePayment = onCall(async (request) => {
   const data = request.data ?? {};
   const companyId = readCompanyId(data);
   requireCompanyRole(request, companyId, COLLECT_ROLES);
-  const db = admin.firestore();
-  const uid = request.auth?.uid ?? 'system';
   const invoiceId = readId(data, 'invoiceId', 'la factura');
+  return collectInvoice(admin.firestore(), { companyId, invoiceId, uid: request.auth?.uid ?? 'system', data });
+});
 
+/**
+ * El cobro en sí (sin permisos: los mira quien llama). Lo usan
+ * collectInvoicePayment y el cobro automático de Mi Buseta
+ * (channel-portal/portal-collect-invoices.ts), que añade:
+ *   · guard: se llama dentro de la transacción con la factura recién leída;
+ *     lanza si ya no hay que cobrarla (dos llamadas a la vez no cobran doble);
+ *   · invoicePatch: campos extra en la factura, con el recibo ya numerado.
+ */
+export async function collectInvoice(db: admin.firestore.Firestore, p: {
+  companyId: string; invoiceId: string; uid: string; data: Record<string, any>; source?: string;
+  guard?: (inv: Record<string, any> | undefined) => void;
+  invoicePatch?: (voucher: { id: string; number: string }) => Record<string, unknown>;
+}) {
+  const { companyId, invoiceId, uid, data } = p;
   // Formato de lo que llega, con el mismo validador del recibo de caja.
   const v = validateVoucherInput({
     kind: 'ingreso', date: data.date, partyName: '', bankAccountId: data.bankAccountId,
@@ -457,6 +471,7 @@ export const collectInvoicePayment = onCall(async (request) => {
     // Lecturas (todas antes de escribir).
     const invSnap = await tx.get(invoiceRef);
     const inv = invSnap.exists ? invSnap.data() as Record<string, any> : undefined;
+    p.guard?.(inv);
     const saleId = inv?.accountingEntryId;
     const saleSnap = typeof saleId === 'string' && saleId && !saleId.includes('/')
       ? await tx.get(db.doc(`companies/${companyId}/journal_entries/${saleId}`)) : null;
@@ -530,13 +545,13 @@ export const collectInvoicePayment = onCall(async (request) => {
       plans: [{ targetId: invoiceId, amountCents: appliedCents, doc: inv! }],
       accountNames: new Map(), entryId: entryRef.id, uid, now,
       extra: {
-        source: 'collectInvoicePayment', receivedCents: received,
+        source: p.source ?? 'collectInvoicePayment', receivedCents: received,
         ...(advance ? { excessCents, excessAdvanceId: advance.id, excessAdvanceNumber: advance.number } : {}),
       },
     }));
     const patch = voucherTargetPatch('invoice', inv!, voucherRef.id, appliedCents, pendingAfter,
       { date: v.value.date, bankAccountId: v.value.bankAccountId, entryId: entryRef.id });
-    tx.update(invoiceRef, { ...toFirestore(patch), updatedAt: now, updatedBy: uid });
+    tx.update(invoiceRef, { ...toFirestore(patch), ...(p.invoicePatch?.({ id: voucherRef.id, number }) ?? {}), updatedAt: now, updatedBy: uid });
 
     return {
       voucherId: voucherRef.id, number, accountingEntryId: entryRef.id,
@@ -544,7 +559,7 @@ export const collectInvoicePayment = onCall(async (request) => {
       ...(advance ? { advanceId: advance.id, advanceNumber: advance.number } : {}),
     };
   });
-});
+}
 
 // ─── voidCashVoucher ──────────────────────────────────────────────────────────
 
