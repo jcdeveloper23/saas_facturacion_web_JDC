@@ -92,6 +92,8 @@ export { generateWeeklyReport }        from './team-management/generate-weekly-r
 // Accounting
 export { runMonthlyDepreciation }               from './accounting/run-monthly-depreciation';
 export { runDepreciationForMonth }              from './accounting/run-depreciation-for-month';
+export { previewDepreciation }                  from './accounting/preview-depreciation';
+export { reverseDepreciation, disposeFixedAsset, reverseFixedAssetDisposal } from './accounting/fixed-asset-callables';
 export { generateJournalEntryFromInvoice }      from './accounting/generate-journal-entry-from-invoice';
 export { generateJournalEntryFromRetention }    from './accounting/generate-journal-entry-from-retention';
 // Retenciones que los clientes le hacen a la empresa (2026-10-08)
