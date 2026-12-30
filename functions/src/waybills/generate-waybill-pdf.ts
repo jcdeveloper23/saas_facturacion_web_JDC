@@ -11,6 +11,7 @@ import QRCode from 'qrcode';
 import { getStorage } from 'firebase-admin/storage';
 import { drawLogo, loadCompanyLogo } from '../utils/company-logo';
 import { contributorTypeLabel } from '../utils/contributor-type';
+import { rimpeLegend } from '../utils/tax-regime';
 import { resolveEstablishmentAddress } from '../utils/establishments';
 import { WaybillXmlRecipient } from '../utils/sri-waybill-xml';
 import { toDate } from './waybill-logic';
@@ -44,6 +45,8 @@ export interface WaybillIssuerPdf {
   obligadoContabilidad?: string;
   contribuyenteEspecial?: string;
   tipoContribuyente?: string;
+  /** Leyenda RIMPE; vacía en el régimen general. */
+  leyendaRimpe?: string;
 }
 
 const ID_TYPE_LABELS: Record<string, string> = { '04': 'RUC', '05': 'Cédula', '06': 'Pasaporte', '08': 'Id. exterior' };
@@ -114,6 +117,7 @@ export function buildWaybillPdf(opts: {
     if (issuer.contribuyenteEspecial) { doc.moveDown(0.2); center(`Contribuyente especial Nro.: ${issuer.contribuyenteEspecial}`); }
     if (issuer.obligadoContabilidad) { doc.moveDown(0.2); center(`Obligado a llevar contabilidad: ${issuer.obligadoContabilidad}`); }
     if (issuer.tipoContribuyente) { doc.moveDown(0.2); center(`Tipo de contribuyente: ${issuer.tipoContribuyente}`); }
+    if (issuer.leyendaRimpe) { doc.moveDown(0.2); center(issuer.leyendaRimpe); }
 
     doc.moveDown(0.8).fontSize(12).fillColor(DARK).font('Helvetica-Bold');
     center('GUÍA DE REMISIÓN');
@@ -274,6 +278,7 @@ export async function generateWaybillPdfInternal(waybillId: string, companyId: s
       obligadoContabilidad: sriCfg['obligadoContabilidad'] ?? (sri.accountingRequired ? 'SI' : 'NO'),
       contribuyenteEspecial: sri.contribuyenteEspecial,
       tipoContribuyente: contributorTypeLabel(sri.contributorType),
+      leyendaRimpe: rimpeLegend(sri.regimen),
     },
     qrBuffer,
     logoBuffer,

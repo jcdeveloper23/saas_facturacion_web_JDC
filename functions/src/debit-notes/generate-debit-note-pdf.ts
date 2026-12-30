@@ -5,6 +5,7 @@ import QRCode from 'qrcode';
 import { getStorage } from 'firebase-admin/storage';
 import { drawLogo, loadCompanyLogo } from '../utils/company-logo';
 import { contributorTypeLabel } from '../utils/contributor-type';
+import { rimpeLegend } from '../utils/tax-regime';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -44,6 +45,8 @@ interface SriCompanyConfig {
   correo?:                  string;
   /** «Sociedad» / «Persona natural», de `companies/{cid}.sri.contributorType`. */
   tipoContribuyente?: string;
+  /** Leyenda RIMPE; vacía en el régimen general. */
+  leyendaRimpe?: string;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -128,6 +131,10 @@ async function buildDebitNotePdf(opts: {
     if (sriConfig.tipoContribuyente) {
       doc.moveDown(0.2)
         .text(`Tipo de contribuyente: ${sriConfig.tipoContribuyente}`, LEFT, doc.y, { width: PW, align: 'center' });
+    }
+
+    if (sriConfig.leyendaRimpe) {
+      doc.moveDown(0.2).text(sriConfig.leyendaRimpe, LEFT, doc.y, { width: PW, align: 'center' });
     }
 
     doc.moveDown(0.8).fontSize(13).fillColor(DARK).font('Helvetica-Bold')
@@ -294,6 +301,7 @@ export async function generateDebitNotePdfInternal(
   if (!sriCfgSnap.exists) throw new Error(`Configuración SRI no encontrada: ${companyId}`);
   const sriConfig = sriCfgSnap.data() as SriCompanyConfig;
   sriConfig.tipoContribuyente = contributorTypeLabel(companyData['sri']?.['contributorType']);
+  sriConfig.leyendaRimpe = rimpeLegend(companyData['sri']?.['regimen']);
 
   let qrBuffer: Buffer | null = null;
   if (debitNote.accessKey) {

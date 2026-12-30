@@ -25,7 +25,7 @@ const data: WaybillPdfData = {
   }],
   additionalInfo: [{ nombre: 'RUC Proveedor', valor: '0190434990001' }],
 };
-const issuer = { razonSocial: 'EMPRESA INVENTADA S.A.', ruc: '1790000000001', direccionMatriz: 'Calle Falsa 123', obligadoContabilidad: 'SI' };
+const issuer = { razonSocial: 'EMPRESA INVENTADA S.A.', ruc: '1790000000001', direccionMatriz: 'Calle Falsa 123', obligadoContabilidad: 'SI', leyendaRimpe: 'CONTRIBUYENTE RÉGIMEN RIMPE' };
 
 describe('RIDE de la guía de remisión', () => {
   it('genera un PDF', async () => {

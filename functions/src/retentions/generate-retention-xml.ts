@@ -1,3 +1,4 @@
+import { rimpeLegend } from '../utils/tax-regime';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import { create } from 'xmlbuilder2';
@@ -57,6 +58,7 @@ interface CompanySri {
   emissionPoint: string;
   environment: 'testing' | 'production';
   accountingRequired: boolean;
+  regimen?: string;
   contribuyenteEspecial?: string;
 }
 
@@ -173,6 +175,8 @@ export async function generateRetentionXmlInternal(
   infoTrib.ele('ptoEmi').txt(series.emissionPoint);
   infoTrib.ele('secuencial').txt(secuencial);
   infoTrib.ele('dirMatriz').txt(sriConfig.direccionMatriz);
+  const leyendaRimpe = rimpeLegend(company.sri.regimen);
+  if (leyendaRimpe) infoTrib.ele('contribuyenteRimpe').txt(leyendaRimpe);
 
   // <infoCompRetencion>
   const infoComp = root.ele('infoCompRetencion');

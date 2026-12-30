@@ -187,6 +187,12 @@ describe('buildWaybillXml', () => {
     expect(d.getElementsByTagName('nombreComercial').length).toBe(0);
   });
 
+  it('la leyenda RIMPE cierra infoTributaria (ficha v2.34, anexo 22)', () => {
+    const input = baseInput();
+    input.issuer.contribuyenteRimpe = 'CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE';
+    expect(buildWaybillXml(input)).toMatch(/<\/dirMatriz>\s*<contribuyenteRimpe>CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE<\/contribuyenteRimpe>\s*<\/infoTributaria>/);
+  });
+
   it('rucTransportista se corta a 13 caracteres (XSD)', () => {
     const input = baseInput();
     input.carrier.tipoIdentificacion = '06';

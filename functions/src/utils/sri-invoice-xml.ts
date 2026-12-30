@@ -74,6 +74,8 @@ export interface InvoiceXmlHeader {
   contribuyenteEspecial?: string;
   obligadoContabilidad: string;
   regimenMicroempresa?: boolean;
+  /** Leyenda RIMPE (utils/tax-regime.ts); vacía en el régimen general. */
+  contribuyenteRimpe?: string;
   tipoIdentificacionComprador: string;
 }
 
@@ -163,6 +165,7 @@ export function buildInvoiceXml(input: InvoiceXmlInput): string {
   infoTrib.ele('ptoEmi').txt(h.emissionPoint);
   infoTrib.ele('secuencial').txt(h.secuencial);
   infoTrib.ele('dirMatriz').txt(h.dirMatriz);
+  if (h.contribuyenteRimpe) infoTrib.ele('contribuyenteRimpe').txt(h.contribuyenteRimpe);
 
   // <infoFactura>
   const infoFactura = root.ele('infoFactura');

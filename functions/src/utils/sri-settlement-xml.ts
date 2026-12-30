@@ -33,6 +33,8 @@ export interface SettlementIssuer {
   emissionPoint: string;
   secuencial: string;
   dirMatriz: string;
+  /** Leyenda RIMPE (utils/tax-regime.ts); vacía en el régimen general. */
+  contribuyenteRimpe?: string;
   dirEstablecimiento?: string;
   contribuyenteEspecial?: string;
   obligadoContabilidad: 'SI' | 'NO';
@@ -117,6 +119,7 @@ export function buildPurchaseSettlementXml(input: PurchaseSettlementXmlInput): s
   it.ele('ptoEmi').txt(i.emissionPoint);
   it.ele('secuencial').txt(i.secuencial);
   it.ele('dirMatriz').txt(txt(i.dirMatriz));
+  if (i.contribuyenteRimpe) it.ele('contribuyenteRimpe').txt(i.contribuyenteRimpe);
 
   const info = root.ele('infoLiquidacionCompra');
   info.ele('fechaEmision').txt(formatFechaEmisionEC(input.issueDate));

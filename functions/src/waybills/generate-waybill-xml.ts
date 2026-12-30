@@ -13,6 +13,7 @@
 // de emisión de la guía de remisión». Como la guía no tiene <fechaEmision>,
 // el SRI toma esa fecha de la clave.
 
+import { rimpeLegend } from '../utils/tax-regime';
 import * as admin from 'firebase-admin';
 import { getStorage } from 'firebase-admin/storage';
 import { buildWaybillXml, WaybillXmlRecipient } from '../utils/sri-waybill-xml';
@@ -130,6 +131,7 @@ export async function generateWaybillXmlInternal(
       emissionPoint: series.emissionPoint,
       secuencial,
       dirMatriz: sriConfig['direccionMatriz'],
+      contribuyenteRimpe: rimpeLegend(sri.regimen),
       dirEstablecimiento,
       contribuyenteEspecial: sri.contribuyenteEspecial,
       obligadoContabilidad: sriConfig['obligadoContabilidad'] ?? (sri.accountingRequired ? 'SI' : 'NO'),

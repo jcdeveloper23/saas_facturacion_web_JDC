@@ -137,6 +137,12 @@ describe('buildPurchaseSettlementXml', () => {
     }
   });
 
+  (hasXmllint() ? it : it.skip)('con la leyenda RIMPE cumple el XSD', () => {
+    const xml = buildPurchaseSettlementXml({ ...baseInput(), issuer: { ...issuer, contribuyenteRimpe: 'CONTRIBUYENTE RÉGIMEN RIMPE' } });
+    expect(xml).toContain('<contribuyenteRimpe>');
+    expect(validate(xml)).toBe('');
+  });
+
   it('rechaza una liquidación sin detalles', () => {
     const input = baseInput();
     input.lines = [];

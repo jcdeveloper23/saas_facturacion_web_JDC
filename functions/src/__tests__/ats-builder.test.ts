@@ -148,7 +148,7 @@ describe('bases', () => {
 });
 
 describe('buildAts', () => {
-  it('ventas: factura 18, NC 04 restando, ND 05; totalVentas = bases sin IVA', () => {
+  it('ventas: factura 18, NC 04 restando, ND 05; todo electrónico: totalVentas en 0', () => {
     const r = buildAts(base({
       invoices: [
         factura(),
@@ -161,10 +161,27 @@ describe('buildAts', () => {
     }));
     expect(tag(r.xml, 'tipoComprobante')).toEqual(['18', '04', '05']);
     expect(tag(r.xml, 'tipoEmision')).toEqual(['E', 'E', 'E']);
-    expect(tag(r.xml, 'totalVentas')).toEqual(['90.00']); // 100 − 20 + 10
-    expect(tag(r.xml, 'ventasEstab')).toEqual(['90.00']);
+    expect(tag(r.xml, 'totalVentas')).toEqual(['0.00']);
+    expect(tag(r.xml, 'ventasEstab')).toEqual(['0.00']);
+    expect(r.summary.ventas.baseTotal).toBe(90);        // 100 − 20 + 10, lo vendido de verdad
     expect(r.summary.ventas.montoIva).toBe(13.5);       // 15 − 3 + 1.5
     expect(r.summary.ventas).toMatchObject({ facturas: 1, notasCredito: 1, notasDebito: 1 });
+  });
+
+  it('totalVentas y ventasEstab suman solo la emisión física; el detalle lleva las dos', () => {
+    const r = buildAts(base({
+      establishmentCodes: ['001', '002'],
+      invoices: [
+        factura(),
+        factura({ sriStatus: 'not_required', seriesEstablishment: '002',
+          vatSummary: [{ vatPct: 15, taxableBase: 40, vatAmount: 6 }] }),
+      ],
+    }));
+    expect(tag(r.xml, 'tipoEmision')).toEqual(['E', 'F']);
+    expect(tag(r.xml, 'baseImpGrav')).toEqual(['100.00', '40.00']);
+    expect(tag(r.xml, 'totalVentas')).toEqual(['40.00']);
+    expect(tag(r.xml, 'ventasEstab')).toEqual(['0.00', '40.00']);
+    expect(r.summary.ventas.baseTotal).toBe(140);
   });
 
   it('excluye borradores, anuladas, en camino y rechazadas, y avisa', () => {
@@ -190,7 +207,7 @@ describe('buildAts', () => {
   });
 
   it('todos los establecimientos activos, con 0 si no vendieron', () => {
-    const r = buildAts(base({ establishmentCodes: ['001', '002'], invoices: [factura()] }));
+    const r = buildAts(base({ establishmentCodes: ['001', '002'], invoices: [factura({ sriStatus: 'not_required' })] }));
     expect(tag(r.xml, 'numEstabRuc')).toEqual(['002']);
     expect(tag(r.xml, 'codEstab')).toEqual(['001', '002']);
     expect(tag(r.xml, 'ventasEstab')).toEqual(['100.00', '0.00']);
@@ -341,7 +358,7 @@ describe('buildAts', () => {
 
   it('el Excel coincide con el XML', () => {
     const r = buildAts(base({ invoices: [factura()], purchases: [compra()] }));
-    expect(r.excelData.totalVentas).toBe(100);
+    expect(r.excelData.totalVentas).toBe(0); // electrónica: no suma
     expect(r.excelData.compras[0]).toMatchObject({ baseImponible: 50, baseImpGrav: 200, codRetAir: '332' });
     expect(r.excelData.ventas[0]).toMatchObject({ tipoComprobante: '18', tipoEmision: 'E', baseImpGrav: 100 });
   });
@@ -367,8 +384,8 @@ describe('buildAts', () => {
     expect(r.summary.retencionesRecibidas).toEqual({ documentos: 3, iva: 15, renta: 2.75 });
     expect(r.excelData.ventas[0]).toMatchObject({ valorRetIva: 15, valorRetRenta: 1.75 });
     expect(r.warnings.some((w) => w.includes('sin ventas en él'))).toBe(true);
-    // totalVentas no cambia: solo cuentan las bases.
-    expect(tag(r.xml, 'totalVentas')).toEqual(['100.00']);
+    // Las retenciones no entran en el total de ventas: solo cuentan las bases.
+    expect(r.summary.ventas.baseTotal).toBe(100);
   });
 
   it('sin retenciones recibidas, valorRetIva y valorRetRenta en 0', () => {

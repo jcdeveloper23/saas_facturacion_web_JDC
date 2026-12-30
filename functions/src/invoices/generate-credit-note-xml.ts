@@ -1,3 +1,4 @@
+import { rimpeLegend } from '../utils/tax-regime';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { sriVatCode } from '../utils/sri-vat-codes';
 import * as admin from 'firebase-admin';
@@ -74,6 +75,7 @@ interface CompanySri {
   environment: 'testing' | 'production';
   contributorType: string;
   accountingRequired: boolean;
+  regimen?: string;
   contribuyenteEspecial?: string;
 }
 
@@ -265,6 +267,7 @@ export async function generateCreditNoteXmlInternal(
       ambiente, razonSocial: sriConfig.razonSocial, nombreComercial: sriConfig.nombreComercial,
       ruc, accessKey, establishment: series.establishment, emissionPoint: series.emissionPoint,
       secuencial, dirMatriz: sriConfig.direccionMatriz, dirEstablecimiento,
+      contribuyenteRimpe: rimpeLegend(company.sri.regimen),
       contribuyenteEspecial: company.sri.contribuyenteEspecial, obligadoContabilidad,
     },
     buyer: { tipoIdentificacion: tipoIdComprador, razonSocial: cn.customerName, identificacion: cn.customerTaxId },

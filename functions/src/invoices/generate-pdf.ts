@@ -8,6 +8,8 @@ import { buildAdditionalInfo } from '../utils/additional-info';
 import { resolveSoftwareProviderRuc } from '../utils/software-provider';
 import { invoiceTotalDiscount, lineDiscountAmount, prorateAdditionalDiscount } from '../utils/invoice-discount';
 import { contributorTypeLabel } from '../utils/contributor-type';
+import { rimpeLegend } from '../utils/tax-regime';
+import { paymentDeadlineDays } from '../utils/invoice-due-date';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -87,6 +89,8 @@ interface SriCompanyConfig {
   agenteRetencionResolucion?: string;
   /** «Sociedad» / «Persona natural», de `companies/{cid}.sri.contributorType`. */
   tipoContribuyente?: string;
+  /** Leyenda RIMPE, de `companies/{cid}.sri.regimen`; vacía en el general. */
+  leyendaRimpe?: string;
   additionalInfoFields?: Array<{ nombre: string; valor: string }>;
 }
 
@@ -121,12 +125,18 @@ function paymentMethodName(code: string): string {
   return map[code] ?? code;
 }
 
-function paymentConditionLabel(code?: string, days?: number): string {
-  if (!code) return days ? `Crédito ${days} días` : 'Contado';
+/**
+ * «Contado» o «Crédito N días». Las facturas de `createAndEmitInvoice` no traen
+ * código ni `paymentDays`: su plazo está en las formas de pago, y cuenta el más
+ * largo, como en el vencimiento (2026-12-30; antes salía siempre «Contado»).
+ */
+export function paymentConditionLabel(code?: string, paymentDays?: number, methods: PaymentMethod[] = []): string {
+  const days = paymentDays || paymentDeadlineDays(methods);
+  const credito = `Crédito ${days} ${days === 1 ? 'día' : 'días'}`;
+  if (!code) return days ? credito : 'Contado';
   const lower = code.toLowerCase();
   if (lower.includes('contado') || lower === '0' || lower === 'cash') return 'Contado';
-  if (days) return `Crédito ${days} días`;
-  return 'Crédito';
+  return days ? credito : 'Crédito';
 }
 
 // ─── Número a letras ──────────────────────────────────────────────────────────
@@ -305,6 +315,12 @@ export async function buildPdfBuffer(opts: BuildPdfOptions): Promise<Buffer> {
       leftY = doc.y + 1;
     }
 
+    if (sriConfig.leyendaRimpe) {
+      doc.font('Helvetica-Bold').fontSize(6.5).fillColor(DARK)
+        .text(sriConfig.leyendaRimpe, LEFT_X, leftY, { width: LEFT_TEXT_W });
+      leftY = doc.y + 1;
+    }
+
     if (sriConfig.agenteRetencionResolucion) {
       doc.font('Helvetica').fontSize(6.5).fillColor(DARK)
         .text(`Agente Retención: ${sriConfig.agenteRetencionResolucion}`, LEFT_X, leftY, { width: LEFT_TEXT_W });
@@ -438,7 +454,7 @@ export async function buildPdfBuffer(opts: BuildPdfOptions): Promise<Buffer> {
       CLIENT_RIGHT_X, clRightY, CLIENT_COL_W);
     clRightY = clientRow('Vendedor',    invoice.agentCode ?? '', CLIENT_RIGHT_X, clRightY, CLIENT_COL_W);
     clRightY = clientRow('Moneda',      invoice.currency ?? 'USD', CLIENT_RIGHT_X, clRightY, CLIENT_COL_W);
-    clRightY = clientRow('Condición',   paymentConditionLabel(invoice.paymentTermCode, invoice.paymentDays),
+    clRightY = clientRow('Condición',   paymentConditionLabel(invoice.paymentTermCode, invoice.paymentDays, invoice.paymentMethods ?? []),
       CLIENT_RIGHT_X, clRightY, CLIENT_COL_W);
 
     const CLIENT_BOTTOM = Math.max(clLeftY, clRightY) + CLIENT_PAD;
@@ -786,6 +802,7 @@ export async function generatePdfInternal(
   }
   const sriConfig = sriConfigSnap.data() as SriCompanyConfig;
   sriConfig.tipoContribuyente = contributorTypeLabel(companyData['sri']?.['contributorType']);
+  sriConfig.leyendaRimpe = rimpeLegend(companyData['sri']?.['regimen']);
   // Lo mismo que el XML: plantillas resueltas, los campos del comprobante y el
   // correo del comprador, sin vacíos. Antes el RIDE imprimía la plantilla tal
   // cual (`${customer.email}`) y no mostraba nada propio del comprobante.

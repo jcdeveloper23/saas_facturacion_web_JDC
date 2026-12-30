@@ -10,6 +10,7 @@ import QRCode from 'qrcode';
 import { getStorage } from 'firebase-admin/storage';
 import { drawLogo, loadCompanyLogo } from '../../utils/company-logo';
 import { contributorTypeLabel } from '../../utils/contributor-type';
+import { rimpeLegend } from '../../utils/tax-regime';
 
 export interface SettlementPdfData {
   fullNumber: string;
@@ -44,6 +45,8 @@ export interface SettlementIssuerPdf {
   telefono?: string;
   obligadoContabilidad?: string;
   tipoContribuyente?: string;
+  /** Leyenda RIMPE; vacía en el régimen general. */
+  leyendaRimpe?: string;
 }
 
 const ID_TYPE_LABELS: Record<string, string> = { '05': 'Cédula', '06': 'Pasaporte' };
@@ -112,6 +115,7 @@ export function buildSettlementPdf(opts: {
     if (issuer.telefono) { doc.moveDown(0.2); center(`Tel: ${issuer.telefono}`); }
     if (issuer.obligadoContabilidad) { doc.moveDown(0.2); center(`Obligado a llevar contabilidad: ${issuer.obligadoContabilidad}`); }
     if (issuer.tipoContribuyente) { doc.moveDown(0.2); center(`Tipo de contribuyente: ${issuer.tipoContribuyente}`); }
+    if (issuer.leyendaRimpe) { doc.moveDown(0.2); center(issuer.leyendaRimpe); }
 
     doc.moveDown(0.8).fontSize(12).fillColor(DARK).font('Helvetica-Bold');
     center('LIQUIDACIÓN DE COMPRA DE BIENES Y PRESTACIÓN DE SERVICIOS');
@@ -298,6 +302,7 @@ export async function generateSettlementPdfInternal(purchaseId: string, companyI
       telefono: sriCfg['telefono'],
       obligadoContabilidad: sriCfg['obligadoContabilidad'] ?? (sri.accountingRequired ? 'SI' : 'NO'),
       tipoContribuyente: contributorTypeLabel(sri.contributorType),
+      leyendaRimpe: rimpeLegend(sri.regimen),
     },
     qrBuffer,
     logoBuffer,

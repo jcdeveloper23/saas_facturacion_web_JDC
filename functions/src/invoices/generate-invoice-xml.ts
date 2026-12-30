@@ -1,3 +1,4 @@
+import { rimpeLegend } from '../utils/tax-regime';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import { buildAdditionalInfo } from '../utils/additional-info';
@@ -82,6 +83,7 @@ interface CompanySri {
   environment: 'testing' | 'production';
   contributorType: string;
   accountingRequired: boolean;
+  regimen?: string;
   contribuyenteEspecial?: string;
 }
 
@@ -261,6 +263,7 @@ export async function generateInvoiceXmlInternal(
       dirEstablecimiento,
       contribuyenteEspecial: company.sri.contribuyenteEspecial,
       obligadoContabilidad,
+      contribuyenteRimpe:   rimpeLegend(company.sri.regimen),
       regimenMicroempresa:  sriConfig.regimenMicroempresa === true,
       tipoIdentificacionComprador: tipoIdComprador,
     },

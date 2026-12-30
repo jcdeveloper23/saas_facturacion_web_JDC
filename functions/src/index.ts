@@ -37,6 +37,7 @@ export { sendToSri }            from './invoices/send-to-sri';
 export { checkSriStatus }       from './invoices/check-sri-status';
 export { generatePdf }              from './invoices/generate-pdf';
 export { saveCompanySmtp }          from './settings/company-smtp';
+export { getCompanyLogo }           from './settings/company-logo-callable';
 export { getPlatformSmtp, savePlatformSmtp } from './settings/platform-smtp';
 export { portalGetSmtp, portalSaveSmtp } from './channel-portal/portal-callables';
 export { sendInvoiceEmail }         from './invoices/send-invoice-email';
@@ -117,6 +118,8 @@ export { redoPurchaseEntry }                    from './accounting/redo-purchase
 export { updatePurchaseLineAccounts }           from './accounting/purchase-line-accounts';
 // Reclasificar una línea de cualquier asiento a otra cuenta, con un ajuste (2026-12-18).
 export { reclassifyJournalEntry }               from './accounting/reclassify-entry';
+// Dónde se usa una cuenta del plan y eliminarla si no se usa (2026-12-24).
+export { chartAccountUsage, deleteChartAccount } from './accounting/account-callables';
 export { voidReceivedPurchase }                 from './accounting/void-received-purchase';
 export { deleteCancelledPurchase }              from './accounting/delete-cancelled-purchase';
 export { backfillNotRequiredInvoices }          from './accounting/backfill-not-required-invoices';

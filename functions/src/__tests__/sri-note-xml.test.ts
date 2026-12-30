@@ -78,6 +78,18 @@ const creditNote = (over: Partial<Parameters<typeof buildCreditNoteXml>[0]> = {}
   ...over,
 });
 
+describe('leyenda RIMPE (ficha v2.34, anexo 22)', () => {
+  const legend = 'CONTRIBUYENTE RÉGIMEN RIMPE';
+  (hasXmllint() ? it : it.skip)('la nota de crédito con leyenda cumple el XSD', () => {
+    expect(validate(creditNote({ issuer: { ...issuer, contribuyenteRimpe: legend } }), 'NotaCredito_V1.1.0.xsd')).toBe('');
+  });
+  it('es la última de infoTributaria, y en el régimen general no va', () => {
+    const names = childrenOf(creditNote({ issuer: { ...issuer, contribuyenteRimpe: legend } }), 'infoTributaria');
+    expect(names.slice(-2)).toEqual(['dirMatriz', 'contribuyenteRimpe']);
+    expect(creditNote({ issuer: { ...issuer, contribuyenteRimpe: '' } })).not.toContain('contribuyenteRimpe');
+  });
+});
+
 describe('nota de crédito', () => {
   (hasXmllint() ? it : it.skip)('cumple el XSD NotaCredito_V1.1.0 del SRI', () => {
     expect(validate(creditNote(), 'NotaCredito_V1.1.0.xsd')).toBe('');

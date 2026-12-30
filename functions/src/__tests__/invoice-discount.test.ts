@@ -266,6 +266,13 @@ describe('XSD oficial de la factura (xmllint)', () => {
       });
       expect(validate(xml, `factura_V${version}.xsd`)).toBe('');
     });
+    run(`con la leyenda RIMPE cumple factura_V${version}.xsd`, () => {
+      const xml = buildInvoiceXml({
+        header: { ...header, version, contribuyenteRimpe: 'CONTRIBUYENTE RÉGIMEN RIMPE' }, invoice: storedInvoice(),
+      });
+      expect(xml).toMatch(/<\/dirMatriz>\s*<contribuyenteRimpe>CONTRIBUYENTE RÉGIMEN RIMPE<\/contribuyenteRimpe>\s*<\/infoTributaria>/);
+      expect(validate(xml, `factura_V${version}.xsd`)).toBe('');
+    });
     run(`con 100 % de descuento en una línea cumple factura_V${version}.xsd`, () => {
       const priced = priceInvoiceLines([
         { quantity: 1, unitPrice: 20, discountPct: 100, vatPct: 15 },

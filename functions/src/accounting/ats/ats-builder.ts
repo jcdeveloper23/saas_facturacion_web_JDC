@@ -73,7 +73,7 @@ export interface AtsExcelData {
 export interface AtsSummary {
   ventas: {
     facturas: number; notasCredito: number; notasDebito: number;
-    /** Bases sin IVA: no objeto + 0 % + distinta de 0 % (NC restando). Igual a totalVentas. */
+    /** Bases sin IVA: no objeto + 0 % + distinta de 0 % (NC restando), físicas y electrónicas. */
     baseTotal: number; baseNoGraIva: number; baseImponible: number; baseImpGrav: number;
     /** IVA de facturas + ND − NC. */
     montoIva: number;
@@ -498,10 +498,12 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
 
     // totalVentas y ventasEstab: suma de las bases sin IVA (no objeto + 0 % +
     // distinta de 0 %), ficha p. 6; la NC resta. El exento va con no objeto.
+    // Solo la emisión física: la electrónica «no se sumará» (ficha, «Tipo de
+    // emisión») y el DIMM rechaza el anexo si se suma. Va igual en el detalle.
     const base = b.noObj + b.exe + b.zero + b.grav;
     const estab = String(d['seriesEstablishment'] ?? '').trim() || parseDocNumber(d['fullNumber'])?.establecimiento || '';
     const codEstab = /^\d{3}$/.test(estab) ? estab : (input.defaultEstablishment || '001');
-    porEstab.set(codEstab, (porEstab.get(codEstab) ?? 0) + sign * base);
+    porEstab.set(codEstab, (porEstab.get(codEstab) ?? 0) + (emision === 'F' ? sign * base : 0));
     sum.noObj += sign * (b.noObj + b.exe);
     sum.zero += sign * b.zero;
     sum.grav += sign * b.grav;
@@ -597,7 +599,8 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
   const estabRows: AtsVentaEstabRow[] = [...estabCodes].sort().map((codEstab) => ({
     codEstab, ventasEstab: toUsd(porEstab.get(codEstab) ?? 0), ivaComp: 0,
   }));
-  const totalVentas = sum.noObj + sum.zero + sum.grav;
+  // La suma de los establecimientos: solo ventas físicas.
+  const totalVentas = [...porEstab.values()].reduce((s, v) => s + v, 0);
 
   // ── XML: cabecera (ficha pp. 4-6; orden del XSD, ivaType) ──
   const doc = create({ version: '1.0', encoding: 'ISO-8859-1' });
@@ -949,7 +952,7 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
   const summary: AtsSummary = {
     ventas: {
       facturas: sum.facturas, notasCredito: sum.nc, notasDebito: sum.nd,
-      baseTotal: toUsd(totalVentas), baseNoGraIva: toUsd(sum.noObj), baseImponible: toUsd(sum.zero),
+      baseTotal: toUsd(sum.noObj + sum.zero + sum.grav), baseNoGraIva: toUsd(sum.noObj), baseImponible: toUsd(sum.zero),
       baseImpGrav: toUsd(sum.grav), montoIva: toUsd(sum.iva),
     },
     compras: {

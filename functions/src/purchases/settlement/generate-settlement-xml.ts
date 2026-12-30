@@ -5,6 +5,7 @@
 // lo deja en Storage como `xml/lc-{id}.xml`. Guarda la clave de acceso en
 // `accessKey` (la lee send-to-sri) y en `supplierAccessKey` (la lee el ATS).
 
+import { rimpeLegend } from '../../utils/tax-regime';
 import * as admin from 'firebase-admin';
 import { getStorage } from 'firebase-admin/storage';
 import { buildPurchaseSettlementXml } from '../../utils/sri-settlement-xml';
@@ -97,6 +98,7 @@ export async function generateSettlementXmlInternal(
       emissionPoint: series.emissionPoint,
       secuencial,
       dirMatriz: sriConfig['direccionMatriz'],
+      contribuyenteRimpe: rimpeLegend(sri.regimen),
       dirEstablecimiento,
       contribuyenteEspecial: sri.contribuyenteEspecial,
       obligadoContabilidad: sriConfig['obligadoContabilidad'] ?? (sri.accountingRequired ? 'SI' : 'NO'),
