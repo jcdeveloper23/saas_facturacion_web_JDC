@@ -46,6 +46,22 @@ export const SRI_SUSTENTO_CODES: readonly SriSustentoCode[] = [
 /** El código por defecto cuando el documento no trae uno. */
 export const DEFAULT_SRI_SUSTENTO_CODE = '01';
 
+/**
+ * Los sustentos que admite una nota de venta (tipo 02), según la tabla 4 de la
+ * ficha. No da crédito tributario de IVA: el DIMM rechaza el 01, el 03 y el 06.
+ */
+const SALES_NOTE_SUSTENTO_CODES: ReadonlySet<string> = new Set(['02', '04', '05', '07', '08', '14', '15']);
+
+/** El código por defecto según el tipo de comprobante (tabla 4): 02 en una nota de venta. */
+export function defaultSustentoForDocType(docType: string): string {
+  return docType === '02' ? '02' : DEFAULT_SRI_SUSTENTO_CODE;
+}
+
+/** ¿Una nota de venta con un sustento que el DIMM no admite? */
+export function isSustentoRejectedForSalesNote(docType: string, code: string): boolean {
+  return docType === '02' && !SALES_NOTE_SUSTENTO_CODES.has(code);
+}
+
 const BY_CODE = new Map(SRI_SUSTENTO_CODES.map((c) => [c.code, c]));
 
 /** '1' → '01'; null, vacío o no numérico → ''. */

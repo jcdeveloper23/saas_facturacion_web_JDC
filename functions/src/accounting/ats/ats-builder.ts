@@ -19,7 +19,7 @@
 
 import { create } from 'xmlbuilder2';
 import { resolveTipoIdentificacionComprador } from '../../utils/sri-buyer-id';
-import { DEFAULT_SRI_SUSTENTO_CODE, normalizeSustentoCode } from '../../utils/sri-sustento-codes';
+import { defaultSustentoForDocType, isSustentoRejectedForSalesNote, normalizeSustentoCode } from '../../utils/sri-sustento-codes';
 import { zeroRateKind } from '../../utils/sri-vat-codes';
 
 // ─── Tipos de los documentos (lo que se lee de Firestore, sin tipar a fondo) ──
@@ -619,6 +619,8 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
   const sumR = { docs: new Set<string>(), iva: 0, renta: 0 };
   let retSinAutorizar = 0;
   let sinSustento = 0;
+  const notasVentaMal: string[] = [];
+  let reembolsosSinDetalle = 0;
   let sinAutorizacion = 0;
   const purchases = input.purchases.filter((p) => inPeriod(p['date'], period) && isCountedPurchase(p));
   if (purchases.length) {
@@ -649,8 +651,13 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
 
       const sustentoRaw = normalizeSustentoCode(p['sriSustentoCode']);
       if (!sustentoRaw) sinSustento++;
-      const codSustento = sustentoRaw || DEFAULT_SRI_SUSTENTO_CODE;
       const tipoComp = pad(String(p['sriDocumentType'] ?? '').trim() || '01', 2);
+      const codSustento = sustentoRaw || defaultSustentoForDocType(tipoComp);
+      // Un sustento guardado no se cambia aquí: el asiento salió con él.
+      if (isSustentoRejectedForSalesNote(tipoComp, codSustento)) {
+        notasVentaMal.push(`${String(p['supplierInvoiceNumber'] ?? '').trim() || 'sin número'} (sustento ${codSustento})`);
+      }
+      if (['41', '47', '48'].includes(tipoComp)) reembolsosSinDetalle++;
       const idProv = String(p['supplierRuc'] ?? '').trim().slice(0, 13);
       const tpId = tpIdProv(p['supplierTaxIdType'], idProv);
 
@@ -709,6 +716,10 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
       addEl(d, 'valRetServ50', money(ivaRet.s50));
       addEl(d, 'valorRetServicios', money(ivaRet.s70));
       addEl(d, 'valRetServ100', money(ivaRet.s100));
+
+      // El DIMM lo exige desde 03/2015 aunque no haya reembolso. El detalle de
+      // <reembolsos> (tipos 41, 47 y 48) no está en el modelo: se avisa abajo.
+      addEl(d, 'totbasesImpReemb', money(0));
 
       // Pago local (tabla 15, p. 84). En el XSD va dentro de <pagoExterior>.
       // TODO(ATS): pagos a no residentes (02) no se distinguen en el modelo de compra.
@@ -798,7 +809,9 @@ export function buildAts(input: AtsBuildInput): AtsBuildResult {
     }
   }
   if (retSinAutorizar) warnings.push(`${retSinAutorizar} compra(s) con una retención que no está autorizada por el SRI: se informaron sin retención.`);
-  if (sinSustento) warnings.push(`${sinSustento} compra(s) sin sustento tributario: se informaron con 01.`);
+  if (sinSustento) warnings.push(`${sinSustento} compra(s) sin sustento tributario: se informaron con 01 (02 en las notas de venta).`);
+  if (notasVentaMal.length) warnings.push(`Notas de venta con un sustento que el DIMM no admite: ${notasVentaMal.join(', ')}. Corrígelo en la compra: 02 gasto, 04 activo fijo o 07 inventario.`);
+  if (reembolsosSinDetalle) warnings.push(`${reembolsosSinDetalle} compra(s) de reembolso (tipo 41, 47 o 48): completar a mano el detalle y el total de reembolsos.`);
   if (sinAutorizacion) warnings.push(`${sinAutorizacion} compra(s) sin clave de acceso ni autorización del proveedor: revisar el campo autorización.`);
 
   // ── VENTAS (ficha pp. 31-37; detalleVentasType del XSD) ──

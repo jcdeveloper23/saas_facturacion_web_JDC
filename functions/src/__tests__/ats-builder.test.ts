@@ -217,6 +217,36 @@ describe('buildAts', () => {
     expect(r.summary.retenciones).toEqual({ documentos: 1, iva: 21, renta: 3.5 });
   });
 
+  it('totbasesImpReemb va en 0.00 en todas las compras, antes de pagoExterior', () => {
+    const r = buildAts(base({ purchases: [compra(), compra({ id: 'p2', sriDocumentType: '03' })] }));
+    expect(tag(r.xml, 'totbasesImpReemb')).toEqual(['0.00', '0.00']);
+    expect(r.xml).toMatch(/<\/totbasesImpReemb>\s*<pagoExterior>/);
+  });
+
+  it('nota de venta sin sustento: 02; una factura sin sustento sigue en 01', () => {
+    const r = buildAts(base({
+      purchases: [compra({ sriDocumentType: '02', sriSustentoCode: '' }), compra({ id: 'p2', sriSustentoCode: '' })],
+    }));
+    expect(tag(r.xml, 'codSustento')).toEqual(['02', '01']);
+    expect(r.warnings.join(' ')).not.toMatch(/no admite/);
+  });
+
+  it('nota de venta guardada con 01: no se cambia, se avisa con su número', () => {
+    const r = buildAts(base({
+      purchases: [compra({ sriDocumentType: '02', sriSustentoCode: '01', supplierInvoiceNumber: '001-001-000000181' }),
+        compra({ id: 'p2', sriDocumentType: '02', sriSustentoCode: '07' })],
+    }));
+    expect(tag(r.xml, 'codSustento')).toEqual(['01', '07']);
+    const w = r.warnings.find((x) => /no admite/.test(x));
+    expect(w).toContain('001-001-000000181 (sustento 01)');
+    expect(w).not.toContain('sustento 07');
+  });
+
+  it('una compra de reembolso avisa que falta su detalle', () => {
+    const r = buildAts(base({ purchases: [compra({ sriDocumentType: '41' })] }));
+    expect(r.warnings.join(' ')).toMatch(/detalle y el total de reembolsos/);
+  });
+
   it('una retención no autorizada se ignora y se avisa', () => {
     const r = buildAts(base({
       purchases: [compra({ retentionId: 'r1' })],
