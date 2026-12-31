@@ -28,6 +28,13 @@ describe('RIDE de factura: observaciones', () => {
     if (process.env.RIDE_SAMPLE) writeFileSync(process.env.RIDE_SAMPLE, con);
   });
 
+  it('imprime el vendedor elegido en Conectate (sellerName)', async () => {
+    const sin = await build(base);
+    const con = await build({ ...base, sellerName: 'VENDEDOR DE PRUEBA' });
+    expect(con.length).toBeGreaterThan(sin.length);
+    if (process.env.RIDE_SELLER_SAMPLE) writeFileSync(process.env.RIDE_SELLER_SAMPLE, con);
+  });
+
   it('observaciones muy largas no rompen el PDF', async () => {
     const pdf = await build({ ...base, notes: 'x '.repeat(5000) });
     expect(pdf.subarray(0, 4).toString()).toBe('%PDF');

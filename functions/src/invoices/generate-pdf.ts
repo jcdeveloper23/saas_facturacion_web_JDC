@@ -63,6 +63,8 @@ interface Invoice {
   currency?: string;
   paymentTermCode?: string;
   agentCode?: string;
+  /** Vendedor elegido en Conectate (createAndEmitInvoice). */
+  sellerName?: string;
   subtotal?: number;
   discount?: number;
   grossAmount?: number;
@@ -452,7 +454,7 @@ export async function buildPdfBuffer(opts: BuildPdfOptions): Promise<Buffer> {
     clRightY = clientRow('Fecha Vencimiento',
       invoice.dueDate ? formatDate(invoice.dueDate) : formatDate(invoice.date),
       CLIENT_RIGHT_X, clRightY, CLIENT_COL_W);
-    clRightY = clientRow('Vendedor',    invoice.agentCode ?? '', CLIENT_RIGHT_X, clRightY, CLIENT_COL_W);
+    clRightY = clientRow('Vendedor',    invoice.sellerName || invoice.agentCode || '', CLIENT_RIGHT_X, clRightY, CLIENT_COL_W);
     clRightY = clientRow('Moneda',      invoice.currency ?? 'USD', CLIENT_RIGHT_X, clRightY, CLIENT_COL_W);
     clRightY = clientRow('Condición',   paymentConditionLabel(invoice.paymentTermCode, invoice.paymentDays, invoice.paymentMethods ?? []),
       CLIENT_RIGHT_X, clRightY, CLIENT_COL_W);
