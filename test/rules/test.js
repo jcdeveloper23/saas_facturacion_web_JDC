@@ -1739,6 +1739,44 @@ const num = v => ({ doubleValue: v });
     await expectStatus('grupos de clientes: el admin borra',
       await del('companies/c1/customerGroups/g1', admin), S.OK);
 
+    // receivedCheques: cheques de clientes (2026-12-31). Solo control.
+    const cheque = (extra = {}) => ({ bankName: str('Pichincha'), chequeNumber: str('000123'), numberKey: str('123'),
+      chequeDate: { timestampValue: '2027-01-15T05:00:00Z' }, amountCents: num(12550), customerId: str('p1'),
+      customerName: str('ANA PEREZ'), customerTaxId: str('0912345678'), invoiceId: str(''), invoiceNumber: str(''),
+      status: str('pending'), notes: str(''), ...extra });
+    await expectStatus('cheques: el cajero registra',
+      await create('companies/c1/receivedCheques', 'q1', cashier, cheque()), S.OK);
+    await expectStatus('cheques: el vendedor registra',
+      await create('companies/c1/receivedCheques', 'q2', seller, cheque()), S.OK);
+    await expectStatus('cheques: el contador registra',
+      await create('companies/c1/receivedCheques', 'q3', conta, cheque()), S.OK);
+    await expectStatus('cheques: el cajero cambia el estado',
+      await patch('companies/c1/receivedCheques/q1', cashier, { status: str('deposited') }), S.OK);
+    await expectStatus('cheques: un estado que no existe, no',
+      await patch('companies/c1/receivedCheques/q1', admin, { status: str('x') }), S.DENIED);
+    await expectStatus('cheques: sin banco, no',
+      await create('companies/c1/receivedCheques', 'q4', admin, cheque({ bankName: str('') })), S.DENIED);
+    await expectStatus('cheques: sin fecha, no',
+      await create('companies/c1/receivedCheques', 'q5', admin, cheque({ chequeDate: { nullValue: null } })), S.DENIED);
+    await expectStatus('cheques: valor cero, no',
+      await create('companies/c1/receivedCheques', 'q6', admin, cheque({ amountCents: num(0) })), S.DENIED);
+    await expectStatus('cheques: solo lectura los lee',
+      await req('companies/c1/receivedCheques/q1', lector), S.OK);
+    await expectStatus('cheques: solo lectura NO registra',
+      await create('companies/c1/receivedCheques', 'q7', lector, cheque()), S.DENIED);
+    await expectStatus('cheques: otra empresa no los lee',
+      await req('companies/c1/receivedCheques/q1', ajeno), S.DENIED);
+    await expectStatus('cheques: otra empresa no registra',
+      await create('companies/c1/receivedCheques', 'q8', ajeno, cheque()), S.DENIED);
+    await expectStatus('cheques: el cajero NO borra',
+      await del('companies/c1/receivedCheques/q1', cashier), S.DENIED);
+    await expectStatus('cheques: el vendedor NO borra',
+      await del('companies/c1/receivedCheques/q1', seller), S.DENIED);
+    await expectStatus('cheques: el contador borra',
+      await del('companies/c1/receivedCheques/q3', conta), S.OK);
+    await expectStatus('cheques: el admin borra',
+      await del('companies/c1/receivedCheques/q1', admin), S.OK);
+
     // price-changes: registro de cambios masivos de precio.
     const cambio = { kind: str('percent'), value: num(10), count: num(1), itemsTruncated: bool(false),
       items: arr([map({ productId: str('inv1'), before: num(10), after: num(11) })]) };
