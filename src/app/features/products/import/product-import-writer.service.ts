@@ -3,7 +3,8 @@ import { Auth } from '@angular/fire/auth';
 import { Timestamp, doc, writeBatch } from '@angular/fire/firestore';
 
 import { InventoryDb } from '../../stock/shared/inventory-db.service';
-import { ProductImportRow } from './product-import-plan';
+import { UnitsService } from '../../stock/units/units.service';
+import { ProductImportRow, unitsToCreate } from './product-import-plan';
 
 export const INITIAL_STOCK_REASON = 'Carga inicial por importación';
 const MAX_BATCH_OPS = 450;
@@ -23,11 +24,19 @@ const opsOf = (r: ProductImportRow) => (r.status === 'new' && r.initialStock > 0
 export class ProductImportWriter {
   private db = inject(InventoryDb);
   private auth = inject(Auth);
+  private units = inject(UnitsService);
 
   async write(rows: ProductImportRow[], progress?: (done: number) => void): Promise<ProductImportResult> {
     const todo = rows.filter(r => (r.status === 'new' || r.status === 'update') && r.data);
     const result: ProductImportResult = { created: 0, updated: 0, errors: [] };
     const uid = this.auth.currentUser?.uid ?? '';
+
+    try {
+      await this.units.createMissing(unitsToCreate(todo));
+    } catch (e: any) {
+      result.errors.push(`No se pudieron crear las unidades que faltan: ${e?.message ?? e}. No se importó nada.`);
+      return result;
+    }
 
     let chunk: ProductImportRow[] = [];
     let ops = 0;

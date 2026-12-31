@@ -1,5 +1,5 @@
 import { SheetRow } from '../../stock/shared/sheet-io';
-import { ProductUnit } from '../../stock/units/units.service';
+import { ProductUnit, SUGGESTED_UNITS } from '../../stock/units/units.service';
 import { TaxRate, Warehouse } from '../../settings/models/settings.interfaces';
 import { baseCost, pricesPayload } from '../models/price-list';
 import { Family, Product } from '../models/product.interface';
@@ -42,6 +42,14 @@ export interface ProductImportRow {
   /** Existencia inicial (solo nuevos) y su bodega. */
   initialStock: number;
   warehouse?: { code: string; name: string };
+  /** Unidades estándar que usa la fila y la empresa aún no tiene: se crean antes de los artículos. */
+  newUnits?: ProductUnit[];
+}
+
+/** Las unidades que creará la importación, sin repetir. */
+export function unitsToCreate(rows: ProductImportRow[]): ProductUnit[] {
+  const writable = rows.filter(r => r.status === 'new' || r.status === 'update');
+  return [...new Map(writable.flatMap(r => r.newUnits ?? []).map(u => [u.code, u])).values()];
 }
 
 const LEGACY_FLAGS = ['isSold', 'isPurchased', 'isPublic', 'isBlocked', 'isActive'] as const;
@@ -122,10 +130,27 @@ export function planProductImport(rows: SheetRow[], ctx: ProductImportContext, o
     // Unidades
     const saleCode = v('saleUnit').toUpperCase();
     const purchCode = v('purchaseUnit').toUpperCase();
-    const saleUnit = saleCode ? units.get(saleCode) : undefined;
-    const purchUnit = purchCode ? units.get(purchCode) : undefined;
-    if (saleCode && !saleUnit) errors.push(`No existe la unidad «${saleCode}».`);
-    if (purchCode && !purchUnit) errors.push(`No existe la unidad «${purchCode}».`);
+    // Una unidad estándar (UND, CAJA…) que falta se crea al importar; otro
+    // código desconocido puede ser una errata y rechaza la fila.
+    const newUnits: ProductUnit[] = [];
+    const findUnit = (c: string): ProductUnit | undefined => {
+      if (!c) return undefined;
+      const found = units.get(c);
+      if (found?.isActive) return found;
+      const standard = found ? undefined : SUGGESTED_UNITS.find(u => u.code === c);
+      if (standard) {
+        if (!newUnits.includes(standard)) newUnits.push(standard);
+        return standard;
+      }
+      const error = found
+        ? `La unidad «${c}» está inactiva: actívala en Inventario › Unidades.`
+        : `No existe la unidad «${c}»: créala en Inventario › Unidades.`;
+      // La de venta y la de compra suelen ser la misma: se avisa una vez.
+      if (!errors.includes(error)) errors.push(error);
+      return undefined;
+    };
+    const saleUnit = findUnit(saleCode);
+    const purchUnit = findUnit(purchCode);
     if (factor != null && factor < 1) errors.push('El factor no puede ser menor que 1.');
     if (saleCode || purchCode || factor != null) {
       const s = saleCode || existing?.saleUnitCode || '';
@@ -204,6 +229,7 @@ export function planProductImport(rows: SheetRow[], ctx: ProductImportContext, o
       });
     }
     out.data = d;
+    if (newUnits.length) out.newUnits = newUnits;
     return out;
   });
 }

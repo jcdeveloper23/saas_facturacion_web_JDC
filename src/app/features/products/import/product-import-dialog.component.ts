@@ -7,7 +7,7 @@ import { ProductUnit, UnitsService } from '../../stock/units/units.service';
 import { TaxRate, Warehouse } from '../../settings/models/settings.interfaces';
 import { Family, Product } from '../models/product.interface';
 import { ALL_PRODUCT_IMPORT_FIELDS, downloadProductTemplate } from './product-import-fields';
-import { ProductImportRow, planProductImport } from './product-import-plan';
+import { ProductImportRow, planProductImport, unitsToCreate } from './product-import-plan';
 import { ProductImportResult, ProductImportWriter } from './product-import-writer.service';
 
 /**
@@ -55,6 +55,9 @@ import { ProductImportResult, ProductImportWriter } from './product-import-write
         @if (count().skip) { <strong>{{ count().skip }}</strong> omitidos · }
         <strong [class.text-danger]="count().error > 0">{{ count().error }}</strong> con error
       </div>
+      @if (newUnitsLabel()) {
+        <div class="alert alert-info py-2 small mb-2">Se crearán estas unidades, que la empresa aún no tiene: {{ newUnitsLabel() }}.</div>
+      }
       <div style="max-height:55vh; overflow:auto">
         <table cTable small bordered class="mb-0" style="font-size:.8rem">
           <thead class="table-light"><tr>
@@ -135,6 +138,7 @@ export class ProductImportDialogComponent {
     return c;
   });
   readonly toWrite = computed(() => this.count().new + this.count().update);
+  readonly newUnitsLabel = computed(() => unitsToCreate(this.plan()).map(u => `${u.code} (${u.name})`).join(', '));
   template(): void { downloadProductTemplate(); }
 
   async onFile(ev: Event): Promise<void> {
@@ -165,6 +169,8 @@ export class ProductImportDialogComponent {
       const result = await this.writer.write(this.plan(), n => this.doneCount.set(n));
       this.done.emit(result);
       this.reset();
+      // Pudo crear unidades: se vuelven a leer con el próximo archivo.
+      this.units.set(null);
     } finally {
       this.saving.set(false);
     }

@@ -59,6 +59,18 @@ export class UnitsService {
     });
   }
 
+  /** Crea las que falten; las que ya existan (otra persona las creó mientras tanto) no se tocan. */
+  async createMissing(units: ProductUnit[]): Promise<void> {
+    for (const u of units) {
+      const ref = this.db.ref('units', u.code);
+      await runTransaction(this.db.firestore, async tx => {
+        if ((await tx.get(ref)).exists()) return;
+        const now = serverTimestamp();
+        tx.set(ref, { ...this.fields(u), createdAt: now, updatedAt: now });
+      });
+    }
+  }
+
   update(u: ProductUnit): Promise<void> {
     return updateDoc(this.db.ref('units', u.id), { ...this.fields(u), updatedAt: serverTimestamp() });
   }
