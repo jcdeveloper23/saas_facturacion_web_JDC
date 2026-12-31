@@ -1,14 +1,18 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
 import { processDepreciationForCompany } from './run-monthly-depreciation';
+import { currentMonthKeyInEcuador, depreciationMonthKey } from './utils/depreciation-logic';
+import { requireCompanyRole } from '../utils/callable-auth';
 
 // ─── Depreciación Manual (HTTPS Callable) ─────────────────────────────────────
 //
 // Permite ejecutar la depreciación de un mes específico desde el frontend.
 // Usa la misma lógica que runMonthlyDepreciation (processDepreciationForCompany).
 //
-// Input:  { companyId: string; year: number; month: number }
-// Output: { success: boolean; assetsProcessed: number; entryId?: string; skipped?: boolean; message: string }
+// Input:  { companyId: string; year: number; month: number; expectedTotal?: number }
+//         expectedTotal: el total de la vista previa (previewDepreciation); si cambió, no contabiliza.
+// Output: { success: boolean; assetsProcessed: number; entryId?: string; skipped?: boolean; message: string;
+//           assetsWithProblems: { assetId, name, problem }[] }
 
 export const runDepreciationForMonth = onCall(async (request) => {
   // Verificar autenticación
@@ -16,10 +20,11 @@ export const runDepreciationForMonth = onCall(async (request) => {
     throw new HttpsError('unauthenticated', 'No autenticado');
   }
 
-  const { companyId, year, month } = request.data as {
+  const { companyId, year, month, expectedTotal } = request.data as {
     companyId?: string;
     year?: number;
     month?: number;
+    expectedTotal?: number;
   };
 
   // Validar inputs
@@ -35,18 +40,23 @@ export const runDepreciationForMonth = onCall(async (request) => {
     throw new HttpsError('invalid-argument', 'month es requerido y debe ser un entero entre 1 y 12');
   }
 
-  // Verificar que el caller tiene acceso a la empresa
-  const callerCompanyId = request.auth?.token?.companyId as string | undefined;
-  if (!callerCompanyId || callerCompanyId !== companyId) {
-    throw new HttpsError('permission-denied', 'Sin permiso para esta empresa');
+  if (expectedTotal !== undefined && (typeof expectedTotal !== 'number' || !Number.isFinite(expectedTotal))) {
+    throw new HttpsError('invalid-argument', 'expectedTotal debe ser un número');
   }
 
-  const monthKey = year + '-' + String(month).padStart(2, '0');
+  // El caller debe ser admin o contador de la empresa (super_admin siempre pasa),
+  // igual que el resto de callables contables (requireCompanyRole).
+  requireCompanyRole(request, companyId, ['admin', 'accountant']);
+
+  const monthKey = depreciationMonthKey(year, month);
+  if (monthKey > currentMonthKeyInEcuador(new Date())) {
+    throw new HttpsError('invalid-argument', 'No se puede depreciar un mes que todavía no empieza.');
+  }
 
   logger.info('[runDepreciationForMonth] Iniciando depreciación manual:', { companyId, year, month, monthKey });
 
   try {
-    const result = await processDepreciationForCompany(companyId, year, month, monthKey);
+    const result = await processDepreciationForCompany(companyId, year, month, monthKey, expectedTotal);
 
     logger.info('[runDepreciationForMonth] Completado:', { companyId, monthKey, ...result });
 
@@ -55,9 +65,11 @@ export const runDepreciationForMonth = onCall(async (request) => {
       assetsProcessed: result.assetsProcessed,
       entryId:         result.entryId,
       skipped:         result.skipped ?? false,
-      message:         result.message
+      message:         result.message,
+      assetsWithProblems: result.assetsWithProblems ?? []
     };
   } catch (err) {
+    if (err instanceof HttpsError) throw err;
     logger.error('[runDepreciationForMonth] Error:', { companyId, monthKey, err });
     throw new HttpsError('internal', 'Error al procesar la depreciación');
   }

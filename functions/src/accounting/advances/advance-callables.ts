@@ -128,19 +128,21 @@ function reversalDate(periodYear: number): Date {
 export function writeReversal(
   tx: Tx, db: admin.firestore.Firestore, companyId: string, number: number,
   prep: { entryRef: DocRef; entry: Record<string, any> }, label: string, referenceId: string, by: string,
+  // La depreciación (2026-12-29) revierte en la fecha del asiento, para que su mes quede en cero.
+  opts: { date?: Date; type?: string } = {},
 ): string {
   const e = prep.entry;
   const ref = db.collection(`companies/${companyId}/journal_entries`).doc();
   const doc = entryDoc({
     number,
-    date: reversalDate(Number(e.periodYear)),
+    date: opts.date ?? reversalDate(Number(e.periodYear)),
     description: `[REVERSA] ${e.description ?? ''} — ${label}`,
     periodId: e.periodId,
     periodYear: Number(e.periodYear),
     reference: e.reference ?? referenceId,
     referenceId,
     lines: invertLines(e.lines ?? []),
-    type: 'adjustment',
+    type: opts.type ?? 'adjustment',
     reversalOf: prep.entryRef.id,
   });
   tx.set(ref, doc);

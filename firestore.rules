@@ -694,6 +694,50 @@ service cloud.firestore {
           && d.get('isActive', true) is bool;
     }
 
+    // ─── Activos fijos (2026-12-29) ─────────────────────────────────────
+    // El servidor todavía no le ha depreciado ningún mes.
+    function fixedAssetUntouched(d) {
+      return d.get('depreciatedMonths', []).size() == 0
+          && d.get('lastDepreciationMonthKey', '') == '';
+    }
+
+    function fixedAssetValid(d) {
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 120
+          && d.category in ['land', 'building', 'furniture', 'machinery', 'computer', 'vehicle', 'other']
+          && d.isActive is bool
+          && d.get('disposal', null) == null
+          && d.acquisitionDate is timestamp
+          && d.assetAccountCode is string && d.assetAccountCode.size() > 0
+          && d.acquisitionCost is number && d.acquisitionCost > 0
+          && d.residualValue is number && d.residualValue >= 0
+          && d.accumulatedDepreciation is number && d.accumulatedDepreciation >= 0
+          && d.remainingValue is number
+          && math.abs(d.acquisitionCost - d.accumulatedDepreciation - d.remainingValue) < 0.005
+          && d.depreciable is bool
+          && (d.depreciable ? fixedAssetDepreciable(d) : d.accumulatedDepreciation == 0);
+    }
+
+    function fixedAssetDepreciable(d) {
+      let through = d.get('depreciatedThroughMonthKey', null);
+      return d.usefulLifeMonths is int && d.usefulLifeMonths > 0 && d.usefulLifeMonths <= 1200
+          && d.residualValue < d.acquisitionCost
+          && d.accumulatedDepreciation <= d.acquisitionCost - d.residualValue + 0.005
+          && d.expenseAccountCode is string && d.expenseAccountCode.size() > 0
+          && d.accDepreciationAccountCode is string && d.accDepreciationAccountCode.size() > 0
+          // Lo que ya venía depreciado dice hasta qué mes, para no repetirlo.
+          && (through == null ? d.accumulatedDepreciation == 0
+              : through is string && through.matches('^[0-9]{4}-(0[1-9]|1[0-2])$'));
+    }
+
+    function fixedAssetSafeEdit() {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys().hasOnly([
+               'name', 'code', 'notes', 'costCenterId', 'costCenterName',
+               'expenseAccountCode', 'expenseAccountName', 'updatedAt', 'updatedBy'])
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 120
+          && d.expenseAccountCode is string && d.expenseAccountCode.size() > 0;
+    }
+
     function isAccountingGovernedCollection(collection) {
       return collection in [
         'chart_of_accounts', 'accounting_periods', 'cost_centers',
@@ -2081,6 +2125,9 @@ service cloud.firestore {
                       // caja (2026-10-16) se anula anulando el comprobante
                       // (voidCashVoucher), no suelto.
                       && resource.data.get('type', 'manual') != 'cash_voucher'
+                      // El de depreciación no se anula suelto (2026-12-29):
+                      // los activos quedarían como depreciados sin asiento.
+                      && resource.data.get('type', 'manual') != 'depreciation'
                       && resource.data.status != 'cancelled'
                       // Un borrador se edita y sigue borrador; lo contabilizado
                       // no vuelve a borrador. Antes exigía status != 'draft'
@@ -2253,13 +2300,28 @@ service cloud.firestore {
         allow delete:         if isAuthenticated() && belongsToCompany(companyId) && isAdmin();
       }
 
-      // ─── Fixed Assets ─────────────────────────────────────────────────────
+      // ─── Activos fijos (2026-12-29) ───────────────────────────────────────
+      // Los registran el admin y el contador. La depreciación (acumulada,
+      // meses hechos) la lleva solo el servidor: desde que hay un mes
+      // depreciado, el cliente ya no cambia costo, vida útil, cuentas del
+      // balance ni el estado; solo los datos que no mueven lo contabilizado.
       match /fixed_assets/{assetId} {
-        allow read:          if isAuthenticated() && belongsToCompany(companyId)
-                             && (isAdmin() || isAccountant());
-        allow create, update: if isAuthenticated() && belongsToCompany(companyId) && isAdmin();
-        // Assets are never deleted — only deactivated via update.
-        allow delete:         if false;
+        allow read:   if isAuthenticated() && belongsToCompany(companyId)
+                      && (isAdmin() || isAccountant());
+        allow create: if isAuthenticated() && belongsToCompany(companyId)
+                      && (isAdmin() || isAccountant())
+                      && fixedAssetValid(request.resource.data)
+                      && fixedAssetUntouched(request.resource.data);
+        allow update: if isAuthenticated() && belongsToCompany(companyId)
+                      && (isAdmin() || isAccountant())
+                      // Dado de baja o vendido: solo el servidor.
+                      && resource.data.get('disposal', null) == null
+                      && (fixedAssetUntouched(resource.data)
+                          ? fixedAssetValid(request.resource.data)
+                            && fixedAssetUntouched(request.resource.data)
+                          : fixedAssetSafeEdit());
+        // No se borran: un registro equivocado se inactiva.
+        allow delete: if false;
       }
 
       // ─── Nómina (PLAN_NOMINA.md §5.1 y §6.2, E2) ──────────────────────────

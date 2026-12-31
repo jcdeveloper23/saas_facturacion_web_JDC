@@ -684,6 +684,9 @@ components:
           minimum: 1
           maximum: 12
           description: "Mes a procesar (1-12)."
+        expectedTotal:
+          type: number
+          description: "Total que mostró previewDepreciation. Si ya no coincide, responde aborted y no contabiliza."
 
     RunDepreciationForMonthResponse:
       type: object
@@ -700,9 +703,18 @@ components:
         skipped:
           type: boolean
           nullable: true
-          description: "true si ya existía un asiento de depreciación para ese mes o si no hay activos que depreciar."
+          description: "true si no hay activos pendientes de depreciar ese mes o no hay ejercicio abierto."
         message:
           type: string
+        assetsWithProblems:
+          type: array
+          description: "Activos que tocaba depreciar y no se pudo porque les faltan cuentas. Siguen pendientes."
+          items:
+            type: object
+            properties:
+              assetId: { type: string }
+              name: { type: string }
+              problem: { type: string }
 
     GenerateOpeningEntryRequest:
       type: object
@@ -2310,6 +2322,58 @@ paths:
               schema:
                 $ref: '#/components/schemas/CallableError'
 
+  /previewDepreciation:
+    post:
+      tags: [Accounting]
+      summary: "Vista previa de la depreciación de uno o varios meses (no escribe nada)"
+      description: |
+        Recibe `{ companyId, months: ['YYYY-MM', …] }` y devuelve, por mes, el total, las líneas
+        del asiento, el aporte de cada activo, si sería complementario y `blocked` si el
+        ejercicio no está abierto. Solo admin y contador de la empresa.
+      security:
+        - FirebaseIdToken: []
+      responses:
+        '200':
+          description: "{ months, assetsWithProblems }"
+
+  /reverseDepreciation:
+    post:
+      tags: [Accounting]
+      summary: "Deshacer la depreciación de un mes"
+      description: |
+        Recibe `{ companyId, monthKey: 'YYYY-MM' }`. Revierte los asientos del mes con su misma
+        fecha y los activos vuelven a tenerlo pendiente. Ejercicio abierto; admin y contador.
+      security:
+        - FirebaseIdToken: []
+      responses:
+        '200':
+          description: "{ monthKey, entriesReversed, assetsRestored }"
+
+  /disposeFixedAsset:
+    post:
+      tags: [Accounting]
+      summary: "Dar de baja o vender un activo fijo, con su asiento"
+      description: |
+        Recibe `{ companyId, assetId, kind: 'sale' | 'writeoff', date: 'YYYY-MM-DD', proceeds,
+        proceedsAccountCode, resultAccountCode, expectedBookValue, notes }`. `proceeds` va sin IVA.
+        Exige que no queden meses por depreciar antes del mes de la baja.
+      security:
+        - FirebaseIdToken: []
+      responses:
+        '200':
+          description: "{ entryId, entryNumber, result }"
+
+  /reverseFixedAssetDisposal:
+    post:
+      tags: [Accounting]
+      summary: "Deshacer la baja o venta de un activo fijo"
+      description: "Recibe `{ companyId, assetId }`. Revierte el asiento y el activo vuelve a estar en uso."
+      security:
+        - FirebaseIdToken: []
+      responses:
+        '200':
+          description: "{ reversalId }"
+
   /runDepreciationForMonth:
     post:
       tags: [Accounting]
@@ -2319,13 +2383,17 @@ paths:
         para un mes y año concretos. Usa la misma lógica que el scheduled
         `runMonthlyDepreciation`.
 
-        **Idempotente:** si ya existe un asiento de depreciación para ese mes y empresa,
-        devuelve `skipped: true` sin crear duplicados.
+        **Idempotente por activo:** un activo no se deprecia dos veces el mismo mes. Si no
+        queda ninguno pendiente devuelve `skipped: true`. Un activo registrado tarde se
+        deprecia con un asiento complementario del mismo mes. Un mes futuro se rechaza.
+
+        Todo va en una transacción: o quedan el asiento y los activos, o no queda nada.
 
         El caller debe pertenecer a la empresa (`callerCompanyId === companyId`).
 
         **Efectos secundarios:** crea `journal_entry` de tipo `depreciation`, actualiza
-        `accumulatedDepreciation`, `remainingValue` y `lastDepreciationMonthKey` en cada activo.
+        `accumulatedDepreciation`, `remainingValue`, `lastDepreciationMonthKey` y
+        `depreciatedMonths` en cada activo.
       security:
         - FirebaseIdToken: []
       requestBody:

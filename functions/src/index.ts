@@ -20,6 +20,9 @@ export {
   portalSetAddon,
   portalListPlans, portalUpsertPlan, portalListPackages, portalWhoAmI,
 } from './channel-portal/portal-callables';
+// Mi Buseta: importa al libro lo que el SRI ya autorizó (F-2, sincronización 1b)
+export { portalImportDocuments }   from './channel-portal/portal-import-documents';
+export { portalCollectInvoices, portalListBankAccounts } from './channel-portal/portal-collect-invoices';
 
 // Invoices / SRI
 export { uploadCertificate }        from './invoices/upload-certificate';
@@ -93,6 +96,8 @@ export { generateWeeklyReport }        from './team-management/generate-weekly-r
 // Accounting
 export { runMonthlyDepreciation }               from './accounting/run-monthly-depreciation';
 export { runDepreciationForMonth }              from './accounting/run-depreciation-for-month';
+export { previewDepreciation }                  from './accounting/preview-depreciation';
+export { reverseDepreciation, disposeFixedAsset, reverseFixedAssetDisposal } from './accounting/fixed-asset-callables';
 export { generateJournalEntryFromInvoice }      from './accounting/generate-journal-entry-from-invoice';
 export { generateJournalEntryFromRetention }    from './accounting/generate-journal-entry-from-retention';
 // Retenciones que los clientes le hacen a la empresa (2026-10-08)
